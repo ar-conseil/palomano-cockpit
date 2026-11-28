@@ -210,6 +210,36 @@ REGLES = [
 BQ_IN = re.compile(r"QWEEKLE.*SWEEP|TRANSFERT YAVIN|^VIR SGC|COMMUNITY|UNION FRANCAISE|DRFIP.*ANCV|^VRST|^REM CHQ|CENTRE SOCIAL|PROXI|COMMUNE|MAIRIE", re.I)
 BQ_OUT = re.compile(r"DIRECTION GENERALE.*TVA|DGFIP.*TVA|^RELEVE CARTE|REMBOURSEMENT EMPRUNT|ECHEANCE PRET", re.I)
 MOIS_PRECEDENT = {"641100", "645100", "645500"}   # salaires et cotisations : passés au mois de la période travaillée
+NOMS_MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+
+def periode_libelle(lib, d):
+    """Mois de la prestation écrit dans le libellé du virement (« ANIMATRICE 10/26 », « OCTOBR », « 202610M »…) :
+    l'intérim, les salaires et les cotisations sont passés au mois travaillé, pas au mois du paiement."""
+    u = lib.upper()
+    m = re.search(r"\b(0[1-9]|1[0-2])\s?/\s?(2\d)\b", u) or re.search(r"\b(0[1-9]|1[0-2])(2\d)\b", u)
+    if m:
+        k = f"20{m.group(2)}-{m.group(1)}"
+    else:
+        m = re.search(r"\b(20\d\d)(0[1-9]|1[0-2])M\b", u)
+        if m:
+            k = f"{m.group(1)}-{m.group(2)}"
+        else:
+            noms = ["JANV", "FEVR", "MARS", "AVRIL", "MAI", "JUIN", "JUIL", "AOUT", "SEPT", "OCTOB", "NOVEM", "DECEM"]
+            i = next((i for i, n in enumerate(noms) if re.search(r"\b" + n, u.replace("É", "E").replace("Û", "U"))), None)
+            if i is None:
+                return None
+            k = f"{d.year if i + 1 <= d.month else d.year - 1}-{i + 1:02d}"
+    # seulement un mois passé et proche (moins de 7 mois avant le paiement)
+    ecart = (d.year - int(k[:4])) * 12 + d.month - int(k[5:7])
+    return fin_mois(k) if 0 < ecart <= 6 else None
+
+
+def libelle_du_mois(lib, k):
+    """« Loyer Septembre 2026 » repris pour octobre → « Loyer octobre 2026 »."""
+    base = re.sub(r"\b(" + "|".join(NOMS_MOIS) + r"|aout|fevrier|decembre)\b", "", lib or "", flags=re.I)
+    base = re.sub(r"\b20\d\d\b", "", base).replace("  ", " ").strip(" -·") or "Charge récurrente"
+    return f"{base} {NOMS_MOIS[int(k[5:7]) - 1]} {k[:4]}"
 
 
 def regle(lib):
@@ -283,7 +313,8 @@ def banque():
         if not r:
             inconnues.append(b)
             continue
-        date = fin_mois(mois_moins(b["date"][:7], 1)) if r["compte"] in MOIS_PRECEDENT and d.day <= 25 else b["date"]
+        date = (periode_libelle(b["libelle"], d)
+                or (fin_mois(mois_moins(b["date"][:7], 1)) if r["compte"] in MOIS_PRECEDENT and d.day <= 25 else b["date"]))
         # salaire ou cotisation déjà passé pour ce mois (bulletin, avis du cabinet) avec un autre montant : pas de doublon
         deja = [e for e in ecr if str(e["compte"]) == r["compte"] and e["date"][:7] == date[:7] and not (e.get("commentaire") or "").startswith(PROV_TAG)
                 and (e["fournisseur"] or "").split(" ")[0].lower() == r["fournisseur"].split(" ")[0].lower()]
@@ -386,7 +417,7 @@ def provisions():
                     af.sb(f"compta_ecritures?id=eq.{existe[0]['id']}", {"ht": round(med, 2), "tva": round(med * float(t), 2)}, "PATCH")
                     n_upd += 1
                 continue
-            insert([{"date": fin_mois(k), "compte": key[0], "fournisseur": mod["fournisseur"], "libelle": mod["libelle"] or "Charge récurrente",
+            insert([{"date": fin_mois(k), "compte": key[0], "fournisseur": mod["fournisseur"], "libelle": libelle_du_mois(mod["libelle"], k),
                      "taux": t, "sens": "D", "ht": round(med, 2), "tva": round(med * float(t), 2), "statut": "provisoire", "source": "manuel",
                      "commentaire": f"{PROV_TAG} : charge récurrente (médiane des 4 mois précédents), remplacée dès l'arrivée de la pièce"}])
             n_new += 1
