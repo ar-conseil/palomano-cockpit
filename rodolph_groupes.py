@@ -152,6 +152,9 @@ def rapprocher(factures, lignes):
         if not cand:
             continue
         avec_preuve = [b for b in cand if preuve(f, b)]
+        avec_numero = [b for b in avec_preuve if preuve(f, b) == "numero"]
+        if len(avec_numero) == 1:
+            avec_preuve = avec_numero       # le n° de facture l'emporte sur le simple nom de l'organisme
         if len(avec_preuve) == 1:
             b = avec_preuve[0]
             rang = 2 if preuve(f, b) == "numero" else 1
