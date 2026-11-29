@@ -176,10 +176,11 @@ def main():
     today = paris_today()
     mois = a.mois or mois_prec(today)
     carnet = lire_carnet()
-    deja = mois in carnet["mois_faits"] or mois in carnet.get("apercus", [])
+    actif = ACTIF and not a.apercu
+    # un aperçu déjà envoyé n'empêche pas le vrai envoi une fois activé
+    deja = mois in (carnet["mois_faits"] if actif else carnet.get("apercus", []))
     if not a.forcer and (today.day < JOUR or deja):
         return print(f"Envoi expert-comptable : rien à faire ({'déjà fait pour ' + mois if deja else 'avant le ' + str(JOUR)})")
-    actif = ACTIF and not a.apercu
     if actif and "@" not in DEPOT:
         etat(False, "Envoi à l'expert-comptable activé mais adresse de dépôt absente (secret EXPERT_DEPOT_EMAIL)")
         return print("Envoi expert-comptable : adresse de dépôt absente, rien envoyé")
