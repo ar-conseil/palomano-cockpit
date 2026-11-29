@@ -340,9 +340,9 @@ def controle_carte():
     alertes = []
     for r in sorted((b for b in lignes if re.match(r"RELEVE CARTE", b["libelle"], re.I)), key=lambda b: b["date"]):
         d = dt.date.fromisoformat(r["date"]) - dt.timedelta(days=5)     # relevé du 1er du mois = mois précédent
-        if d < dt.date(2026, 10, 1):
-            continue        # avant octobre 2026 : achats repris du grand livre
         deb = dt.date(d.year - (d.month == 1), (d.month - 2) % 12 + 1, 20)
+        if deb < dt.date(2026, 10, 1):
+            continue        # période commencée avant octobre 2026 : achats de septembre repris du grand livre, pas en détail carte
         fin = dt.date(d.year, d.month, 19)
         total = -float(r["montant"])
         detail = -sum(float(b["montant"]) for b in lignes if b["compte"] == "cb" and deb.isoformat() <= b["date"] <= fin.isoformat())
