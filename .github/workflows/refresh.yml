@@ -92,6 +92,12 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python rodolph.py || echo "::warning::Rodolph en échec"
 
+      - name: Rodolph, paiements des écoles et centres (relevés CIC rapprochés des factures, « À vérifier » en cas de doute)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python rodolph_groupes.py || echo "::warning::Rodolph (écoles et centres) en échec"
+
       - name: Lire les commandes Qweekle des anniversaires (options, total, acompte, reste à payer)
         env:
           QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
