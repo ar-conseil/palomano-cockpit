@@ -134,13 +134,39 @@ tr.future td{color:var(--muted)}
 .cal .r{display:grid;grid-template-columns:70px repeat(31,minmax(16px,1fr));gap:2px;align-items:center;min-width:640px}
 .cal .r>span:first-child{font-size:11px;color:var(--ink-2)}
 .cal .d{height:18px;border-radius:3px;background:var(--surface-2)}
-.okr{display:flex;flex-direction:column;gap:12px}
-.okr .q{border:1px solid var(--ring);border-radius:12px;padding:12px 14px}
-.okr .qh{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-.okr .qh b{font-size:13.5px}
-.okr .it{display:grid;grid-template-columns:minmax(150px,1.4fr) 2fr 70px 92px;gap:10px;align-items:center;font-size:12.5px;padding:5px 0;border-top:1px dashed var(--grid)}
-@media (max-width:640px){.okr .it{grid-template-columns:1fr 70px 92px}.okr .it .bar{grid-column:1/-1;order:5}}
-.okr .it .bar{margin:0}
+/* OKR trimestriels : une carte par trimestre, une tuile par objectif (s'adapte à la largeur) */
+.okr{display:flex;flex-direction:column;gap:14px;margin-top:4px}
+.okr .q{border:1px solid var(--ring);border-radius:8px;padding:14px 14px 12px;background:var(--surface);min-width:0}
+.okr .q.cur{border-color:color-mix(in srgb,var(--brand) 55%,var(--ring));box-shadow:inset 3px 0 0 var(--brand)}
+.okr .qh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
+.okr .qt{font-size:15px;font-weight:650;letter-spacing:-.005em;line-height:1.2}
+.okr .qs{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:600;margin-top:3px;line-height:1.35}
+.okr .qtag{flex:none;font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding:3px 8px;border-radius:3px;background:color-mix(in srgb,var(--brand) 16%,transparent);color:var(--brand)}
+.okr .qtime{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;font-size:11.5px;color:var(--ink-2);margin-bottom:10px}
+.okr .qtime .tb{height:3px;border-radius:2px;background:var(--surface-2);overflow:hidden}
+.okr .qtime .tb>i{display:block;height:100%;background:var(--muted)}
+.okr .qtime b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.okr .qsum{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--ink-2);padding:0 0 10px;margin-bottom:10px;border-bottom:1px solid var(--grid)}
+.okr .qsum span{display:inline-flex;align-items:center;gap:6px}
+.okr .qsum span::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c)}
+.okr .qsum b{color:var(--ink);font-variant-numeric:tabular-nums}
+.okr .krs{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.okr .kr{--c:var(--muted);display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:6px;background:var(--surface-2);border:1px solid transparent;min-width:0}
+.okr .kr.good,.okr .qsum .good{--c:var(--good)}
+.okr .kr.warn,.okr .qsum .warn{--c:var(--warn)}
+.okr .kr.crit,.okr .qsum .crit{--c:var(--crit)}
+.okr .qsum .na{--c:var(--muted)}
+.okr .kr-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.okr .kr-name{font-size:12.5px;font-weight:500;color:var(--ink);line-height:1.3;min-width:0;overflow-wrap:anywhere}
+.okr .kr-pct{flex:none;font-size:18px;font-weight:650;line-height:1.1;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--ink)}
+.okr .kr.na .kr-pct{color:var(--muted)}
+.okr .kr-bar{position:relative;height:5px;border-radius:3px;background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.okr .kr-bar>i{display:block;height:100%;border-radius:3px;background:var(--c)}
+.okr .kr-bar>b{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--ink);opacity:.7}
+.okr .kr-bot{margin-top:auto;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.okr .kr-val{font-size:11.5px;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.okr .kr-val span{color:var(--muted)}
+.okr .kr .st{flex:none;margin-left:auto;background:color-mix(in srgb,var(--c) 15%,transparent);color:var(--ink)}
 .muted{color:var(--muted)}
 .tip{position:fixed;pointer-events:none;z-index:50;background:var(--ink);color:var(--page);padding:6px 9px;border-radius:7px;font-size:12px;opacity:0;transition:opacity .08s;max-width:260px}
 footer{margin-top:36px;color:var(--muted);font-size:12px}
@@ -328,7 +354,6 @@ header.top.stuck{box-shadow:0 1px 0 var(--ring),0 6px 16px -12px rgba(15,30,51,.
 .alert{border-radius:4px;background:var(--surface-2);border-left:3px solid var(--c);padding:9px 12px}
 .alert .ic{border-radius:3px;width:18px;height:18px;font-size:11px}
 .land .track,.land .fill{border-radius:3px}
-.okr .q{border-radius:4px}
 .vhead{margin:30px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--ring)}
 .vhead>span:first-child{display:none}
 .vhead h2{font-size:16px;font-weight:600}
@@ -476,7 +501,7 @@ table.cpt-bal tr.cpt-key td{font-weight:700;border-top:1.5px solid var(--axis)}
     <div class="grid g12">
       <div class="card">
         <h3>OKR trimestriels</h3>
-        <p class="hint">% d'atteinte vs % du temps écoulé (repère noir) · source : Colorhisto › OKR</p>
+        <p class="hint">% d'atteinte de chaque objectif · le trait vertical sur la barre indique le temps écoulé du trimestre · source : Colorhisto › OKR</p>
         <div class="okr" id="okr"></div>
       </div>
       <div class="card">
@@ -1153,13 +1178,20 @@ function renderOKR(){
   const fmtCell=(o,v)=>/taux/i.test(o)?fmtP(v):/note/i.test(o)?fmtN(v,2):/nb/i.test(o)?fmtN(v):fmtE(v);
   const stOf=s=>s==="🟢"?"good":s==="🟡"?"warn":s==="🔴"?"crit":"na";
   const stLab={good:"Sur la trajectoire",warn:"Retard léger",crit:"Alerte",na:"Pas démarré"};
+  const clamp=v=>isFinite(v)?Math.max(0,Math.min(v,1))*100:0;
   $("okr").innerHTML=DATA.okr.map(q=>{
     const cur=q.debut&&toD(q.debut)<=toD(LAST)&&toD(LAST)<=toD(q.fin);
-    return`<div class="q" style="${cur?"border-color:var(--brand)":""}"><div class="qh"><b>${esc(q.titre)}</b><span class="muted" style="font-size:12px">${cur?"● en cours · ":""}temps écoulé ${fmtP(q.temps,0)}</span></div>`+
-    q.rows.map(r=>{const s=stOf(r.statut);const inv=/charges/i.test(r.obj);const w=Math.min(r.pct,1.5)/1.5*100;
-      return`<div class="it"><span>${esc(r.obj)}<br><span class="muted" style="font-size:11px">${fmtCell(r.obj,r.reel)} / ${fmtCell(r.obj,r.cible)}${inv?" (plafond)":""}</span></span>
-      <div class="bar"><i style="width:${w}%;background:var(${s==="good"?"--good":s==="warn"?"--warn":s==="crit"?"--crit":"--muted"})"></i><b style="left:${Math.min(q.temps,1.5)/1.5*100}%"></b></div>
-      <span style="text-align:right;font-weight:600">${fmtP(r.pct,0)}</span><span class="st ${s}">${stLab[s]}</span></div>`}).join("")+"</div>"}).join("");
+    const [t,...rest]=String(q.titre).split(/\s+[—–-]\s+/);const sub=rest.join(" — ");
+    const n={good:0,warn:0,crit:0,na:0};q.rows.forEach(r=>n[stOf(r.statut)]++);
+    const sum=["good","warn","crit","na"].filter(k=>n[k]).map(k=>`<span class="${k}"><b>${n[k]}</b> ${stLab[k].toLowerCase()}</span>`).join("");
+    const tw=clamp(q.temps);
+    return`<div class="q${cur?" cur":""}"><div class="qh"><div><div class="qt">${esc(t)}</div>${sub?`<div class="qs">${esc(sub)}</div>`:""}</div>${cur?`<span class="qtag">En cours</span>`:""}</div>`+
+    `<div class="qtime"><span>Temps écoulé</span><div class="tb"><i style="width:${tw}%"></i></div><b>${fmtP(q.temps,0)}</b></div>`+
+    `<div class="qsum">${sum}</div><div class="krs">`+
+    q.rows.map(r=>{const s=stOf(r.statut);const inv=/charges/i.test(r.obj);
+      return`<div class="kr ${s}"><div class="kr-top"><span class="kr-name">${esc(r.obj)}</span><span class="kr-pct">${fmtP(r.pct,0)}</span></div>
+      <div class="kr-bar"><i style="width:${clamp(r.pct)}%"></i>${tw>0&&tw<100?`<b style="left:${tw}%"></b>`:""}</div>
+      <div class="kr-bot"><span class="kr-val">${fmtCell(r.obj,r.reel)} <span>/ ${fmtCell(r.obj,r.cible)}${inv?" plafond":""}</span></span><span class="st ${s}">${stLab[s]}</span></div></div>`}).join("")+"</div></div>"}).join("");
 }
 function renderBP(M){
   const R=DATA.bp.rows;$("bpAnnual").textContent=fmtE(DATA.bp.annual)+" HT";
