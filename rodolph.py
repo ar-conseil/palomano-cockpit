@@ -333,6 +333,26 @@ def banque():
          + (f", {len(inconnues) - n_ia} sans proposition" if len(inconnues) > n_ia else ""))
 
 
+def controle_carte():
+    """Carte à débit différé : chaque « RELEVE CARTE » (fin de mois) doit avoir son détail achat par achat (lignes « cb »)
+    importé dans le relevé. Sinon les achats de la période ne sont pas en comptabilité : alerte."""
+    lignes = af.sb_all("compta_banque?select=compte,date,libelle,montant&date=gte.2026-09-01")
+    alertes = []
+    for r in sorted((b for b in lignes if re.match(r"RELEVE CARTE", b["libelle"], re.I)), key=lambda b: b["date"]):
+        d = dt.date.fromisoformat(r["date"]) - dt.timedelta(days=5)     # relevé du 1er du mois = mois précédent
+        if d < dt.date(2026, 10, 1):
+            continue        # avant octobre 2026 : achats repris du grand livre
+        deb = dt.date(d.year - (d.month == 1), (d.month - 2) % 12 + 1, 20)
+        fin = dt.date(d.year, d.month, 19)
+        total = -float(r["montant"])
+        detail = -sum(float(b["montant"]) for b in lignes if b["compte"] == "cb" and deb.isoformat() <= b["date"] <= fin.isoformat())
+        if detail < .9 * total:
+            alertes.append(f"carte : achats du {deb:%d/%m} au {fin:%d/%m} pas tous détaillés ({detail:,.2f} € sur {total:,.2f} € prélevés le "
+                           f"{r['date'][8:10]}/{r['date'][5:7]}) : importer le détail de la carte CIC".replace(",", " ").replace(".", ","))
+    if alertes:
+        note("⚠ " + " · ".join(alertes))
+
+
 # ───────────── 4. Provisions des charges récurrentes ─────────────
 def nom1(f):
     """Premier mot du fournisseur : « Camille » et « Camille Pille », « NHOOD » et « NHOOD Services » vont ensemble."""
@@ -446,7 +466,7 @@ def main():
         return
     seul_ca = "--ca" in sys.argv
     erreurs = []
-    etapes = [("CA", ca_mensuel)] if seul_ca else [("dépôts", depots), ("e-mails", None), ("banque", banque), ("provisions", provisions)]
+    etapes = [("CA", ca_mensuel)] if seul_ca else [("dépôts", depots), ("e-mails", None), ("banque", banque), ("carte", controle_carte), ("provisions", provisions)]
     for nom, f in etapes:
         try:
             if f is None:
