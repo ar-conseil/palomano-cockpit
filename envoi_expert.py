@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""
+Envoi mensuel des factures d'achat au logiciel de l'expert-comptable — à partir du 10 de chaque mois, Rodolph
+envoie les factures d'achat du mois précédent (et celles des mois passés arrivées en retard) à l'adresse de dépôt
+du cabinet, une facture par e-mail, en pièce jointe.
+
+Pièces envoyées : celles qu'agent_factures.py a lues et rangées (compta_pieces), reconnues comme facture, avoir
+ou reçu, au statut « traitée », avec leur fichier. Jamais : paie, cotisations, relevés, doublons, pièces ignorées
+ou en erreur. Les pièces « à vérifier » sont retenues et listées dans le compte rendu.
+Une pièce n'est jamais envoyée deux fois : le carnet des envois est rangé dans le stockage
+(factures/rodolph/envoi_expert.json), par empreinte du fichier.
+
+Sécurité (le dépôt est public) : l'adresse de dépôt n'est jamais dans le code. Elle vient du secret GitHub
+EXPERT_DEPOT_EMAIL. Tant que la variable GitHub EXPERT_ENVOI ne vaut pas « oui », rien ne part chez le cabinet :
+Rodolph envoie seulement à la direction un aperçu de ce qui partirait.
+
+Usage : python3 envoi_expert.py [--mois AAAA-MM] [--apercu] [--forcer]
+        --apercu : envoie l'aperçu à la direction même si l'envoi au cabinet est activé
+        --forcer : ne tient pas compte du jour du mois ni de l'envoi déjà fait ce mois-ci
+"""
+import argparse
+import base64
+import datetime as dt
+import html
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import agent_factures as af
+import fetch_sharepoint as ms
+
+DIRECTION = "lille@palomano.com"
+DEPOT = os.environ.get("EXPERT_DEPOT_EMAIL", "").strip()
+ACTIF = os.environ.get("EXPERT_ENVOI", "").strip().lower() == "oui"
+DEPUIS = os.environ.get("EXPERT_DEPUIS", "2026-10")          # premier mois concerné
+JOUR = 10
+CARNET = "factures/rodolph/envoi_expert.json"
+TYPES = ("facture", "avoir", "recu")
+MAX_PJ = 3 * 1024 * 1024                                      # limite d'une pièce jointe envoyée en une fois
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+
+def paris_today():
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=1))).date()
+
+
+def mois_prec(d):
+    return (d.replace(day=1) - dt.timedelta(days=1)).strftime("%Y-%m")
+
+
+def nom_mois(m):
+    return f"{MOIS[int(m[5:]) - 1]} {m[:4]}"
+
+
+# ───────────── Stockage ─────────────
+def stockage(method, path, data=None, ctype="application/json"):
+    req = urllib.request.Request(f"{af.SB_URL}/storage/v1/object/{urllib.parse.quote(path)}", method=method, data=data,
+                                 headers={"apikey": af.SB_KEY, "Authorization": f"Bearer {af.SB_KEY}", "Content-Type": ctype,
+                                          **({"x-upsert": "true"} if method == "POST" else {})})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
+
+
+def lire_carnet():
+    try:
+        return json.loads(stockage("GET", CARNET))
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            return {"envoyees": {}, "mois_faits": []}
+        raise
+
+
+def ecrire_carnet(c):
+    stockage("POST", CARNET, json.dumps(c, ensure_ascii=False, indent=1).encode())
+
+
+# ───────────── Sélection ─────────────
+def mois_piece(p):
+    d = p.get("date_piece") or (p.get("recu_le") or "")[:10]
+    return d[:7] if d else ""
+
+
+def selection(jusqu_a, carnet):
+    pieces = af.sb_all("compta_pieces?select=id,empreinte,fournisseur,numero,date_piece,recu_le,total_ttc,fichier_path,"
+                       "statut,est_facture,extrait,nom_fichier&est_facture=is.true&order=date_piece")
+    a_envoyer, retenues = [], []
+    for p in pieces:
+        m = mois_piece(p)
+        if not m or m < DEPUIS or m > jusqu_a or p["empreinte"] in carnet["envoyees"]:
+            continue
+        type_piece = ((p.get("extrait") or {}).get("type_piece") or "")
+        if type_piece not in TYPES or p["statut"] in ("doublon", "ignoree", "erreur"):
+            continue
+        p["mois"], p["en_retard"] = m, m < jusqu_a
+        if p["statut"] != "traitee":
+            retenues.append({**p, "raison": "pièce à vérifier dans Comptabilité"})
+        elif not p.get("fichier_path"):
+            retenues.append({**p, "raison": "pas de fichier joint"})
+        else:
+            a_envoyer.append(p)
+    return a_envoyer, retenues
+
+
+# ───────────── Envoi ─────────────
+def jeton():
+    ms.SCOPE = "https://graph.microsoft.com/Mail.Send offline_access"
+    err = None
+    for rt in (ms.load_cached(), os.environ.get("MS_REFRESH_TOKEN")):
+        if rt:
+            t, err = ms.redeem(rt)
+            if t:
+                if t.get("refresh_token"):
+                    ms.save_cached(t["refresh_token"])
+                return t["access_token"]
+    raise RuntimeError(f"connexion Microsoft indisponible ({err})")
+
+
+def send(tok, dest, sujet, corps, pj=None):
+    msg = {"subject": sujet, "body": {"contentType": "HTML", "content": corps},
+           "toRecipients": [{"emailAddress": {"address": dest}}]}
+    if pj:
+        msg["attachments"] = [{"@odata.type": "#microsoft.graph.fileAttachment", "name": pj[0],
+                               "contentType": pj[2], "contentBytes": base64.b64encode(pj[1]).decode()}]
+    req = urllib.request.Request("https://graph.microsoft.com/v1.0/me/sendMail", method="POST",
+                                 data=json.dumps({"message": msg, "saveToSentItems": True}).encode(),
+                                 headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=120).read()
+
+
+def ctype_de(path):
+    ext = path.rsplit(".", 1)[-1].lower()
+    return {"pdf": "application/pdf", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}.get(ext, "application/pdf")
+
+
+def ligne(p):
+    ttc = f"{float(p['total_ttc'] or 0):,.2f} €".replace(",", " ").replace(".", ",")
+    d = p.get("date_piece") or ""
+    return (f"{d[8:10]}/{d[5:7]}/{d[:4]} · <b>{html.escape(p['fournisseur'] or '?')}</b> · n° {html.escape(p['numero'] or '—')} · {ttc}"
+            + (" · <i>arrivée en retard</i>" if p.get("en_retard") else ""))
+
+
+def apercu(tok, mois, a_envoyer, retenues, actif):
+    li = lambda t: f"<li style='margin:3px 0'>{t}</li>"
+    corps = (f"<div style='font-family:Arial,sans-serif;font-size:14px;color:#222;line-height:1.5'><p>Bonjour Antonin,</p>"
+             + (f"<p>Voici les <b>{len(a_envoyer)} facture(s) d'achat</b> que j'ai envoyées au logiciel de l'expert-comptable pour <b>{nom_mois(mois)}</b>.</p>"
+                if actif else
+                f"<p><b>Aperçu, rien n'a été envoyé au cabinet.</b> Voici les <b>{len(a_envoyer)} facture(s) d'achat</b> qui partiraient "
+                f"pour <b>{nom_mois(mois)}</b>, une par e-mail, vers l'adresse de dépôt du cabinet.</p>")
+             + "<ul>" + "".join(li(ligne(p)) for p in a_envoyer) + "</ul>"
+             + (("<h3 style='margin:18px 0 6px'>Retenues (non envoyées)</h3><ul>"
+                 + "".join(li(ligne(p) + f" — {html.escape(p['raison'])}") for p in retenues) + "</ul>") if retenues else "")
+             + "<p style='color:#777;font-size:12px'>Rodolph, agent financier de Palomano Lille. Ne sont jamais envoyés : paie, "
+               "cotisations, relevés, doublons. Une facture n'est envoyée qu'une seule fois.</p></div>")
+    sujet = (f"Palomano — {len(a_envoyer)} facture(s) envoyée(s) à l'expert-comptable pour {nom_mois(mois)}" if actif
+             else f"Palomano — APERÇU : {len(a_envoyer)} facture(s) à envoyer à l'expert-comptable pour {nom_mois(mois)}")
+    send(tok, DIRECTION, sujet, corps)
+
+
+def etat(ok, msg):
+    af.sb("sync_state?on_conflict=key", [{"key": "envoi_expert", "ok": ok, "message": msg[:1500],
+                                          "synced_at": dt.datetime.now(dt.timezone.utc).isoformat()}],
+          "POST", "resolution=merge-duplicates,return=minimal")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mois")
+    ap.add_argument("--apercu", action="store_true")
+    ap.add_argument("--forcer", action="store_true")
+    a = ap.parse_args()
+    if not af.SB_URL or not af.SB_KEY:
+        return print("Envoi expert-comptable : secrets Supabase absents, ignoré")
+    today = paris_today()
+    mois = a.mois or mois_prec(today)
+    carnet = lire_carnet()
+    deja = mois in carnet["mois_faits"] or mois in carnet.get("apercus", [])
+    if not a.forcer and (today.day < JOUR or deja):
+        return print(f"Envoi expert-comptable : rien à faire ({'déjà fait pour ' + mois if deja else 'avant le ' + str(JOUR)})")
+    actif = ACTIF and not a.apercu
+    if actif and "@" not in DEPOT:
+        etat(False, "Envoi à l'expert-comptable activé mais adresse de dépôt absente (secret EXPERT_DEPOT_EMAIL)")
+        return print("Envoi expert-comptable : adresse de dépôt absente, rien envoyé")
+    a_envoyer, retenues = selection(mois, carnet)
+    tok = jeton()
+    envoyees, echecs = [], []
+    if actif:
+        for p in a_envoyer:
+            try:
+                data = stockage("GET", "factures/" + p["fichier_path"])
+                if len(data) > MAX_PJ:
+                    raise RuntimeError("fichier trop lourd pour un e-mail")
+                nom = p.get("nom_fichier") or p["fichier_path"].rsplit("/", 1)[-1]
+                sujet = f"Facture {p['fournisseur']} {p['numero'] or ''} {p.get('date_piece') or ''}".strip()
+                send(tok, DEPOT, sujet, f"<p>{html.escape(sujet)}</p>", (nom, data, ctype_de(p["fichier_path"])))
+                carnet["envoyees"][p["empreinte"]] = {"id": p["id"], "mois": p["mois"], "le": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+                ecrire_carnet(carnet)          # après chaque envoi : jamais deux fois la même pièce, même si la suite échoue
+                envoyees.append(p)
+            except Exception as e:
+                echecs.append({**p, "raison": f"envoi impossible : {e}"[:150]})
+        if not echecs:
+            carnet["mois_faits"].append(mois)
+    else:
+        carnet.setdefault("apercus", []).append(mois)
+    ecrire_carnet(carnet)
+    apercu(tok, mois, envoyees if actif else a_envoyer, retenues + echecs, actif)
+    resume = (f"{nom_mois(mois)} : {len(envoyees)} facture(s) envoyée(s) au cabinet" if actif
+              else f"{nom_mois(mois)} : aperçu de {len(a_envoyer)} facture(s) envoyé à la direction (envoi au cabinet pas encore activé)") \
+        + (f", {len(retenues)} retenue(s)" if retenues else "") + (f", {len(echecs)} en échec" if echecs else "")
+    etat(not echecs, resume)
+    print("Envoi expert-comptable :", resume)
+
+
+if __name__ == "__main__":
+    main()
