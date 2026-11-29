@@ -375,8 +375,14 @@ def main():
     # Prévisionnel choisi dans Comptabilité › Prévisionnels : il remplace l'objectif de CA de l'année
     data["prev"] = rentabilite.previsionnels()
     data["objFichier"] = {"objCal": json.loads(json.dumps(data["objCal"])), "annual": dict(data["annual"])}
+    # Les mois déjà commencés gardent l'objectif du fichier (pour comparer le réalisé à l'objectif d'origine) ;
+    # le scénario ne change que les mois à venir et le total annuel.
+    from zoneinfo import ZoneInfo
+    mois_cours = dt.datetime.now(ZoneInfo("Europe/Paris")).strftime("%Y-%m")
     for y, p in data["prev"].items():
-        data["objCal"][y] = p["mois"]
+        f = data["objFichier"]["objCal"].get(y) or []
+        data["objCal"][y] = [f[i] if f"{y}-{i + 1:02d}" <= mois_cours and i < len(f) and f[i] is not None else v
+                             for i, v in enumerate(p["mois"])]
         data["annual"][y] = p["ca"]
     html = TEMPLATE.read_text(encoding="utf-8").replace(
         "/*__DATA__*/null", json.dumps(data, ensure_ascii=False, separators=(",", ":")))

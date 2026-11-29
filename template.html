@@ -1985,6 +1985,7 @@ function cptBPOverlay(){   // le scénario actif d'une année remplace les repè
   for(const p of (CPT.PV||[]).filter(x=>x.actif).sort((a,b)=>a.annee-b.annee)){   // années dans l'ordre : chaque année part de la trésorerie de décembre précédent
     const m=(p.mois||[]).map(Number),c=cptCalc(p.annee,m),bp=c?c.bp:(p.bp&&typeof p.bp==="object"?p.bp:null);
     for(let i=0;i<12;i++){const k=cptK(p.annee,i),o=CPT.BP[k]=CPT.BP[k]||{};
+      if(k<=cptCur()&&CPT.BP0[k]&&CPT.BP0[k].CA!=null)continue;   // mois déjà commencés : on garde le « prévu » d'origine pour comparer
       if(m.length===12)o.CA=m[i];
       if(bp){const b=bp[k]||{};["EBE","RESULTAT","DAP","TRESO_FIN"].forEach(l=>{if(b[l]!=null)o[l]=+b[l];else delete o[l]})}
       CPT.BPSRC[k]=p.nom||"scénario"}}}
@@ -1993,7 +1994,8 @@ function cptApplyPrev(){
   if(!CPT.PV)return;
   cptBPOverlay();
   const cal=JSON.parse(JSON.stringify(OBJ0.objCal)),an={...OBJ0.annual};
-  for(const p of CPT.PV.filter(x=>x.actif)){const m=(p.mois||[]).map(Number);if(m.length===12){cal[p.annee]=m;an[p.annee]=+p.ca_annuel}}
+  const cur=cptCur();   // les mois déjà commencés gardent l'objectif du fichier ; le scénario ne change que les mois à venir et le total annuel
+  for(const p of CPT.PV.filter(x=>x.actif)){const m=(p.mois||[]).map(Number),f=OBJ0.objCal[p.annee]||[];if(m.length===12){cal[p.annee]=m.map((v,i)=>cptK(p.annee,i)<=cur&&f[i]!=null?f[i]:v);an[p.annee]=+p.ca_annuel}}
   if(JSON.stringify(cal)===JSON.stringify(DATA.objCal)&&JSON.stringify(an)===JSON.stringify(DATA.annual))return;
   DATA.objCal=cal;DATA.annual=an;MT=null;try{renderAll()}catch(e){console.error(e)}
 }
