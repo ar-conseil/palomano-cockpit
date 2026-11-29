@@ -35,7 +35,7 @@ import fetch_sharepoint as ms
 DIRECTION = "lille@palomano.com"
 DEPOT = os.environ.get("EXPERT_DEPOT_EMAIL", "").strip()
 ACTIF = os.environ.get("EXPERT_ENVOI", "").strip().lower() == "oui"
-DEPUIS = os.environ.get("EXPERT_DEPUIS", "2026-10")          # premier mois concerné
+DEPUIS = os.environ.get("EXPERT_DEPUIS", "2026-11")          # premier mois concerné (octobre déjà traité par le cabinet pour la TVA)
 JOUR = 10
 CARNET = "factures/rodolph/envoi_expert.json"
 TYPES = ("facture", "avoir", "recu")
