@@ -1947,11 +1947,44 @@ function cptTr(v){
    Effet immédiat dans la page ouverte ; le robot l'intègre aussi à chaque actualisation (build_dashboard.py). */
 const OBJ0=DATA.objFichier?JSON.parse(JSON.stringify(DATA.objFichier)):{objCal:JSON.parse(JSON.stringify(DATA.objCal)),annual:{...DATA.annual}};   // objectifs du fichier, avant scénario
 const CPT_OVL=["CA","EBE","RESULTAT","DAP","TRESO_FIN"];
-function cptBPOverlay(){   // le scénario actif d'une année remplace aussi les repères mensuels « prévus » (CA, EBE, résultat, amortissements, trésorerie) — schema_v41
+const cptK=(Y,i)=>Y+"-"+String(i+1).padStart(2,"0");
+/* Modèle financier (lignes MOD_* de compta_bp, tirées du modèle Excel ; aucun montant dans le code : dépôt public).
+   Pour chaque mois, à partir du seul CA HT : écart = CA − MOD_CA ;
+   EBE = MOD_EBE + MOD_SE × écart ; résultat = MOD_RES + MOD_SR × écart ; variation de trésorerie = MOD_TV + MOD_ST × écart. */
+const cptMod=Y=>{if(!CPT.BP0)return null;const a=[...Array(12)].map((_,i)=>CPT.BP0[cptK(Y,i)]);return a.every(m=>m&&m.MOD_CA!=null)?a:null};
+const cptCur=()=>cptToday().slice(0,7);
+const cptRealCA=k=>DATA.daily.filter(r=>r[0].startsWith(k)).reduce((a,r)=>a+(+r[8]||0),0);
+const cptRealEnd=k=>{if(k>=cptCur())return null;const l=(CPT.B||[]).length?cptLastSolde(k):null;return l?+l.solde:(CPT.BP[k]?.SOLDE_REEL??null)};   // solde réel de fin d'un mois terminé
+function cptCalc(Y,mois){   // EBE, résultat et trésorerie d'une année à partir de ses 12 CA mensuels
+  const M=cptMod(Y);if(!M||!mois||mois.length!==12)return null;
+  const cur=cptCur(),k0=(Y-1)+"-12",bp={};let ebe=0,res=0,tf=cptRealEnd(k0)??CPT.BP[k0]?.TRESO_FIN??null,t0=tf;
+  for(let i=0;i<12;i++){const k=cptK(Y,i),m=M[i],d=(+mois[i]||0)-m.MOD_CA,o=bp[k]={},re=cptRealEnd(i?cptK(Y,i-1):k0);
+    o.EBE=cptRnd(m.MOD_EBE+m.MOD_SE*d);o.RESULTAT=cptRnd(m.MOD_RES+m.MOD_SR*d);o.DAP=m.MOD_DAP;ebe+=o.EBE;res+=o.RESULTAT;
+    if(m.MOD_TV==null){tf=re;continue}
+    const v=m.MOD_TV+m.MOD_ST*d;
+    if(k<cur&&m.MOD_TF!=null)tf=m.MOD_TF;   // mois passés : trésorerie prévue au modèle
+    else{const b=re??tf??(m.MOD_TF!=null?m.MOD_TF-m.MOD_TV:null);tf=b==null?null:b+v}   // à partir du mois en cours : dernier solde réel + flux du modèle
+    if(t0==null&&tf!=null)t0=tf-v;
+    if(tf!=null)o.TRESO_FIN=cptRnd(tf)}
+  return{bp,ebe:Math.round(ebe),resultat:Math.round(res),tfin:tf==null?null:Math.round(tf),tresorerie:tf!=null&&t0!=null?Math.round(tf-t0):null}}
+function cptSplit(Y,ca){   // CA annuel → 12 mois : réel pour les mois terminés (et le mois en cours à date), le reste selon la saisonnalité du modèle
+  const M=cptMod(Y),o=OBJ0.objCal[Y]||[],cur=cptCur(),w=[],m=[];let fixe=0;
+  for(let i=0;i<12;i++){const k=cptK(Y,i),p=M?M[i].MOD_CA:(+o[i]||1);
+    if(k<cur){m[i]=Math.round(cptRealCA(k));fixe+=m[i];w[i]=0}
+    else if(k===cur){const n=dim(k),j=LAST.startsWith(k)?+LAST.slice(8,10):0;m[i]=Math.round(cptRealCA(k));fixe+=m[i];w[i]=p*(n-j)/n}
+    else{m[i]=0;w[i]=p}}
+  const W=w.reduce((a,b)=>a+b,0),modele=M?Math.round(fixe+W):null;
+  if(ca==null)return{mois:null,fixe,modele};
+  const reste=ca-fixe;if(reste<0||!W)return{mois:null,fixe,modele,reste};
+  w.forEach((x,i)=>{if(x)m[i]+=Math.round(reste*x/W)});
+  const last=w.reduce((a,x,i)=>x?i:a,-1);m[last]+=Math.round(ca)-m.reduce((a,b)=>a+b,0);
+  return{mois:m,fixe,modele,reste}}
+function cptBPOverlay(){   // le scénario actif d'une année remplace les repères mensuels « prévus » (CA, EBE, résultat, amortissements, trésorerie)
   if(!CPT.BP0)return;CPT.BPSRC={};
   for(const k of new Set([...Object.keys(CPT.BP),...Object.keys(CPT.BP0)])){const o=CPT.BP[k]=CPT.BP[k]||{},b=CPT.BP0[k]||{};CPT_OVL.forEach(l=>{if(l in b)o[l]=b[l];else delete o[l]})}
-  for(const p of (CPT.PV||[]).filter(x=>x.actif)){const m=(p.mois||[]).map(Number),bp=p.bp&&typeof p.bp==="object"?p.bp:null;
-    for(let i=0;i<12;i++){const k=p.annee+"-"+String(i+1).padStart(2,"0"),o=CPT.BP[k]=CPT.BP[k]||{};
+  for(const p of (CPT.PV||[]).filter(x=>x.actif).sort((a,b)=>a.annee-b.annee)){   // années dans l'ordre : chaque année part de la trésorerie de décembre précédent
+    const m=(p.mois||[]).map(Number),c=cptCalc(p.annee,m),bp=c?c.bp:(p.bp&&typeof p.bp==="object"?p.bp:null);
+    for(let i=0;i<12;i++){const k=cptK(p.annee,i),o=CPT.BP[k]=CPT.BP[k]||{};
       if(m.length===12)o.CA=m[i];
       if(bp){const b=bp[k]||{};["EBE","RESULTAT","DAP","TRESO_FIN"].forEach(l=>{if(b[l]!=null)o[l]=+b[l];else delete o[l]})}
       CPT.BPSRC[k]=p.nom||"scénario"}}}
@@ -1964,77 +1997,60 @@ function cptApplyPrev(){
   if(JSON.stringify(cal)===JSON.stringify(DATA.objCal)&&JSON.stringify(an)===JSON.stringify(DATA.annual))return;
   DATA.objCal=cal;DATA.annual=an;MT=null;try{renderAll()}catch(e){console.error(e)}
 }
-async function cptReadModele(file,Y){   // modèle financier Excel : onglets « Projection Y » et « Trésorerie Y », repérés par leurs libellés
-  await cptXLSX();const wb=XLSX.read(await file.arrayBuffer()),P=wb.Sheets["Projection "+Y],T=wb.Sheets["Trésorerie "+Y];
-  if(!P||!T){cptToast(`Onglets « Projection ${Y} » et « Trésorerie ${Y} » introuvables`);return null}
-  const A=ws=>{const r=XLSX.utils.decode_range(ws["!ref"]);r.s.c=0;r.s.r=0;return XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null,range:r})},PA=A(P),TA=A(T),lab=r=>String((r||[])[1]||"").trim();
-  const row=re=>PA.find(r=>re.test(lab(r))),num=v=>typeof v==="number"?v:null,bp={};
-  const rEBE=row(/^EBE$/i),rDAP=row(/^DAP/i),rRES=row(/^Résultat net/i);
-  if(!rEBE||!rRES){cptToast("Lignes EBE / Résultat net introuvables dans Projection "+Y);return null}
-  const hi=TA.findIndex(r=>/^Catégorie$/i.test(lab(r))),fin=TA.find(r=>/TRÉSORERIE FIN DE MOIS/i.test(lab(r)));
-  for(let i=0;i<12;i++){const k=Y+"-"+String(i+1).padStart(2,"0"),c=3+i,o={};
-    if(num(rEBE[c])!=null)o.EBE=cptRnd(rEBE[c]);if(num(rRES[c])!=null)o.RESULTAT=cptRnd(rRES[c]);if(rDAP&&num(rDAP[c])!=null)o.DAP=cptRnd(-rDAP[c]);bp[k]=o}
-  if(hi>=0&&fin)(TA[hi]||[]).forEach((h,c)=>{let k=null;if(typeof h==="number"){const d=cptXdate(h);k=d&&d.slice(0,7)}   // en-tête date Excel ou texte « Janvier 2027 »
-      else{const m=String(h||"").toLowerCase().match(/(\S+)\s+(\d{4})/),mi=m?MOISL.indexOf(m[1]):-1;if(mi>=0)k=m[2]+"-"+String(mi+1).padStart(2,"0")}
-      if(k&&bp[k]&&num(fin[c])!=null)bp[k].TRESO_FIN=cptRnd(fin[c])});
-  if(!Object.values(bp).some(o=>o.EBE!=null)){cptToast("Aucune valeur calculée : ouvrez et enregistrez le modèle dans Excel, puis réessayez");return null}
-  return bp}
-function cptProfil(src){   // 12 parts de l'année (somme = 1)
-  const y="2026",cur=LAST.slice(0,7),o=OBJ0.objCal[y]||[];
-  const v=[...Array(12)].map((_,i)=>{const k=y+"-"+String(i+1).padStart(2,"0");
-    if(src==="reel"&&k<cur)return DATA.daily.filter(r=>r[0].startsWith(k)).reduce((a,r)=>a+(+r[8]||0),0);
-    return +o[i]||0});
-  const t=v.reduce((a,b)=>a+b,0);return t?v.map(x=>x/t):v.map(()=>1/12)}
-function cptRepartir(ca,src){const p=cptProfil(src);const m=p.map(x=>Math.round(ca*x));m[11]+=Math.round(ca)-m.reduce((a,b)=>a+b,0);return m}
 function cptPrev(v){
   if(!CPT.PV){v.innerHTML=`<div class="card" style="max-width:640px"><h3 style="margin-top:0">Prévisionnels pas encore activés</h3><p>Le script <b>schema_v40.sql</b> doit être exécuté une fois dans Supabase (SQL Editor). Ensuite, rouvrez cet onglet.</p></div>`;return}
   const yrs=[2026,2027,2028,2029];CPT.pvYr=CPT.pvYr||2027;const Y=CPT.pvYr;
-  const L=CPT.PV.filter(p=>p.annee===Y),act=L.find(p=>p.actif);
+  const L=CPT.PV.filter(p=>p.annee===Y),act=L.find(p=>p.actif),hasM=!!cptMod(Y);
   const num=s=>{const x=(s||"").replace(/\s|€/g,"").replace(",",".");return x===""?null:+x};
-  const realM=i=>{const k=Y+"-"+String(i+1).padStart(2,"0");return k<LAST.slice(0,7)||k===LAST.slice(0,7)?DATA.daily.filter(r=>r[0].startsWith(k)).reduce((a,r)=>a+(+r[8]||0),0):null};
-  const card=p=>`<tr class="${p.actif?"cpt-cur":""}"><td><b>${esc(p.nom||"Sans nom")}</b>${p.actif?` <span class="tag" style="margin-left:6px">Objectif actif</span>`:""}${p.note?`<div class="muted" style="font-size:12px">${esc(p.note)}</div>`:""}</td>
-      <td>${cptE0(+p.ca_annuel)}</td><td>${cptE0(p.ebe)}</td><td>${cptE0(p.resultat)}</td><td>${cptE0(p.tresorerie)}</td>
-      <td style="white-space:nowrap"><label class="btn" style="cursor:pointer" title="Reprendre la trésorerie, l'EBE et le résultat mois par mois depuis le modèle Excel (onglets Projection ${p.annee} et Trésorerie ${p.annee})">${p.bp?"✓ Modèle mensuel":"⬆ Modèle Excel"}<input type="file" data-pvxl="${p.id}" accept=".xlsx,.xlsm" hidden></label> ${p.actif?`<button class="btn" data-pvoff="${p.id}">Retirer</button>`:`<button class="btn" data-pvon="${p.id}">Utiliser comme objectif</button>`} <button class="btn" data-pvdel="${p.id}" title="Supprimer">✕</button></td></tr>`;
+  const calc=p=>{const c=cptCalc(p.annee,(p.mois||[]).map(Number));return c||{ebe:p.ebe,resultat:p.resultat,tresorerie:p.tresorerie,tfin:null}};
+  const realM=i=>{const k=cptK(Y,i);return k<=LAST.slice(0,7)?cptRealCA(k):null};
+  const sp0=cptSplit(Y,null),ac=act?calc(act):null,isCur=String(Y)===cptCur().slice(0,4);
+  const card=p=>{const c=calc(p);return`<tr class="${p.actif?"cpt-cur":""}"><td><b>${esc(p.nom||"Sans nom")}</b>${p.actif?` <span class="tag" style="margin-left:6px">Objectif actif</span>`:""}${p.note?`<div class="muted" style="font-size:12px">${esc(p.note)}</div>`:""}</td>
+      <td>${cptE0(+p.ca_annuel)}</td><td>${cptE0(c.ebe)}</td><td>${cptE0(c.resultat)}</td><td>${cptE0(c.tresorerie)}</td><td>${cptE0(c.tfin)}</td>
+      <td style="white-space:nowrap">${p.actif?`<button class="btn" data-pvoff="${p.id}">Retirer</button>`:`<button class="btn" data-pvon="${p.id}">Utiliser comme objectif</button>`} <button class="btn" data-pvdel="${p.id}" title="Supprimer">✕</button></td></tr>`};
   const months=[...Array(12)].map((_,i)=>i);
-  const actM=act?act.mois.map(Number):null,base=OBJ0.objCal[Y];
+  const base=OBJ0.objCal[Y];
   v.innerHTML=`<div class="cpt-bar" style="margin-bottom:12px">${yrs.map(y=>`<button class="btn${y===Y?"":" soft"}" data-pvy="${y}">${y}</button>`).join(" ")}</div>
   <div class="grid g4">
     <div class="card kpi"><div class="lab"><span>Objectif de CA ${Y}</span></div><div class="val">${cptE0(DATA.annual[Y]||(DATA.objCal[Y]||[]).reduce((a,b)=>a+(+b||0),0)||null)}</div><div class="meta"><span>${act?"scénario « "+esc(act.nom)+" »":base?"fichier Objectifs (SharePoint)":"aucun objectif"}</span></div></div>
-    <div class="card kpi"><div class="lab"><span>EBE prévu</span></div><div class="val">${act?cptE0(act.ebe):"—"}</div><div class="meta"><span>repère du modèle financier</span></div></div>
-    <div class="card kpi"><div class="lab"><span>Résultat prévu</span></div><div class="val">${act?cptE0(act.resultat):"—"}</div><div class="meta"><span>après impôt</span></div></div>
-    <div class="card kpi"><div class="lab"><span>Trésorerie dégagée</span></div><div class="val">${act?cptE0(act.tresorerie):"—"}</div><div class="meta"><span>sur l'année</span></div></div></div>
-  <div class="card" style="margin-top:14px"><h3>Scénarios ${Y}</h3><p class="hint">Le scénario « objectif actif » remplace l'objectif de CA ${Y} partout : synthèse, mois, jours, atterrissage. Si son modèle Excel est importé (⬆), il remplace aussi la trésorerie, l'EBE et le résultat prévus mois par mois (onglets Résultat et Trésorerie). Un seul scénario actif par année. « Retirer » revient à l'objectif du fichier SharePoint et au business plan.</p>
-    ${L.length?`<div class="tablewrap"><table class="cpt-tab"><thead><tr><th>Scénario</th><th>CA annuel</th><th>EBE</th><th>Résultat</th><th>Trésorerie dégagée</th><th></th></tr></thead><tbody>${L.map(card).join("")}</tbody></table></div>`:`<p class="muted">Aucun scénario pour ${Y}.</p>`}</div>
+    <div class="card kpi"><div class="lab"><span>EBE prévu</span></div><div class="val">${ac?cptE0(ac.ebe):"—"}</div><div class="meta"><span>calculé par le modèle financier</span></div></div>
+    <div class="card kpi"><div class="lab"><span>Résultat prévu</span></div><div class="val">${ac?cptE0(ac.resultat):"—"}</div><div class="meta"><span>résultat net du modèle</span></div></div>
+    <div class="card kpi"><div class="lab"><span>Trésorerie fin décembre ${Y}</span></div><div class="val">${ac&&ac.tfin!=null?cptE0(ac.tfin):"—"}</div><div class="meta"><span>${ac&&ac.tresorerie!=null?"dégagée sur l'année : "+sgn(ac.tresorerie,cptE0):"—"}</span></div></div></div>
+  <div class="card" style="margin-top:14px"><h3>Scénarios ${Y}</h3><p class="hint">Vous indiquez seulement le CA annuel HT : l'EBE, le résultat et la trésorerie se calculent seuls, mois par mois, avec les règles du modèle financier (charges, marge, échéances). ${isCur?"Pour "+Y+", les mois terminés reprennent le CA réel et la trésorerie part du dernier solde bancaire réel. ":""}La trésorerie de janvier part de celle de décembre de l'année précédente. Le scénario « objectif actif » remplace l'objectif de CA et les montants « prévus » partout dans le dashboard. Un seul scénario actif par année ; « Retirer » revient au fichier SharePoint et au business plan.</p>
+    ${L.length?`<div class="tablewrap"><table class="cpt-tab"><thead><tr><th>Scénario</th><th>CA annuel HT</th><th>EBE</th><th>Résultat</th><th>Trésorerie dégagée</th><th>Trésorerie fin déc.</th><th></th></tr></thead><tbody>${L.map(card).join("")}</tbody></table></div>`:`<p class="muted">Aucun scénario pour ${Y}.</p>`}</div>
   <div class="card" style="margin-top:14px"><h3>Nouveau scénario ${Y}</h3>
+    ${hasM?"":`<p class="hint">Les coefficients du modèle financier ne couvrent pas ${Y} : seul le CA sera réparti, sans calcul d'EBE, de résultat ni de trésorerie.</p>`}
+    ${isCur&&sp0.fixe?`<p class="hint">Déjà réalisé en ${Y} : <b>${cptE0(sp0.fixe)}</b> HT (au ${cptD(LAST)}).${sp0.modele?` Avec la saisonnalité du modèle sur les jours restants, l'année finirait vers <b>${cptE0(sp0.modele)}</b>.`:""}</p>`:""}
     <div class="grid g4" style="gap:10px;align-items:end">
       <label>Nom<br><input id="pvNom" placeholder="Ex. : scénario prudent" style="width:100%"></label>
       <label>CA annuel HT (€)<br><input id="pvCA" inputmode="decimal" placeholder="Montant HT" style="width:100%"></label>
-      <label>Répartition par mois<br><select id="pvSrc" style="width:100%"><option value="reel">Saisonnalité réelle 2026</option><option value="obj">Objectifs 2026 (fichier)</option></select></label>
       <label>Note<br><input id="pvNote" placeholder="Hypothèses" style="width:100%"></label>
-      <label>EBE prévu (facultatif)<br><input id="pvEBE" inputmode="decimal" style="width:100%"></label>
-      <label>Résultat prévu (facultatif)<br><input id="pvRes" inputmode="decimal" style="width:100%"></label>
-      <label>Trésorerie dégagée (facultatif)<br><input id="pvTr" inputmode="decimal" style="width:100%"></label>
       <button class="btn" id="pvAdd">Créer le scénario</button></div>
-    <div id="pvPrev" class="tablewrap" style="margin-top:12px"></div></div>
+    <div id="pvPrev" style="margin-top:12px"></div></div>
   <div class="card" style="margin-top:14px"><h3>Objectif mensuel ${Y}${act?" — "+esc(act.nom):""}</h3>
     <div class="tablewrap"><table class="cpt-tab"><thead><tr><th>Mois</th><th>Objectif actif</th><th>Objectif du fichier</th><th>Réalisé</th><th>Écart</th></tr></thead><tbody>${months.map(i=>{const o=(DATA.objCal[Y]||[])[i],b=base?base[i]:null,r=realM(i);
       return`<tr><td>${MOISL[i]}</td><td><b>${cptE0(o)}</b></td><td class="muted">${cptE0(b)}</td><td>${r!=null?cptE0(r):"—"}</td><td class="${r!=null&&o?(r>=o?"cpt-up":"cpt-dn"):""}">${r!=null&&o?sgn(r-o,cptE0):"—"}</td></tr>`}).join("")}</tbody></table></div></div>`;
-  const preview=()=>{const ca=num($("pvCA").value);$("pvPrev").innerHTML=ca>0?`<table class="cpt-tab"><thead><tr>${months.map(i=>`<th>${MOISL[i].slice(0,4)}</th>`).join("")}</tr></thead><tbody><tr>${cptRepartir(ca,$("pvSrc").value).map(x=>`<td>${cptE0(x)}</td>`).join("")}</tr></tbody></table>`:""};
-  $("pvCA").oninput=preview;$("pvSrc").onchange=preview;
+  const preview=()=>{const ca=num($("pvCA").value),P=$("pvPrev");if(!(ca>0)){P.innerHTML="";return}
+    const s=cptSplit(Y,ca);if(!s.mois){P.innerHTML=`<p class="cpt-dn">Le CA déjà réalisé (${cptE0(s.fixe)}) dépasse ce montant : indiquez au moins ${cptE0(s.fixe)}.</p>`;return}
+    const c=cptCalc(Y,s.mois);
+    P.innerHTML=`<div class="tablewrap"><table class="cpt-tab"><thead><tr><th></th>${months.map(i=>`<th>${MOISL[i].slice(0,4)}</th>`).join("")}<th>Année</th></tr></thead><tbody>
+      <tr><td>CA HT</td>${s.mois.map(x=>`<td>${cptE0(x)}</td>`).join("")}<td><b>${cptE0(ca)}</b></td></tr>
+      ${c?`<tr><td>EBE</td>${months.map(i=>`<td>${cptE0(c.bp[cptK(Y,i)].EBE)}</td>`).join("")}<td><b>${cptE0(c.ebe)}</b></td></tr>
+      <tr><td>Résultat</td>${months.map(i=>`<td>${cptE0(c.bp[cptK(Y,i)].RESULTAT)}</td>`).join("")}<td><b>${cptE0(c.resultat)}</b></td></tr>
+      <tr><td>Trésorerie fin de mois</td>${months.map(i=>`<td>${cptE0(c.bp[cptK(Y,i)].TRESO_FIN)}</td>`).join("")}<td><b>${cptE0(c.tfin)}</b></td></tr>`:""}</tbody></table></div>
+      ${isCur?`<p class="hint">Mois terminés : CA réel. Reste à réaliser : ${cptE0(s.reste)} sur les jours restants de l'année.</p>`:""}`};
+  $("pvCA").oninput=preview;
   v.querySelectorAll("[data-pvy]").forEach(b=>b.onclick=()=>{CPT.pvYr=+b.dataset.pvy;cptRender()});
-  $("pvAdd").onclick=async()=>{const ca=num($("pvCA").value);if(!(ca>0))return cptToast("Indiquez le CA annuel");
-    const row={annee:Y,nom:$("pvNom").value.trim()||("CA "+cptE0(ca)),ca_annuel:ca,mois:cptRepartir(ca,$("pvSrc").value),ebe:num($("pvEBE").value),resultat:num($("pvRes").value),tresorerie:num($("pvTr").value),note:$("pvNote").value.trim()};
-    const{data,error}=await CPT.sb.from("compta_previsionnels").insert(row).select();if(error)return cptFail(error);CPT.PV.push(...data);cptToast("Scénario créé");cptRender()};
+  $("pvAdd").onclick=async()=>{const ca=num($("pvCA").value);if(!(ca>0))return cptToast("Indiquez le CA annuel HT");
+    const s=cptSplit(Y,ca);if(!s.mois)return cptToast("Le CA indiqué est inférieur au CA déjà réalisé");
+    const c=cptCalc(Y,s.mois)||{};
+    const row={annee:Y,nom:$("pvNom").value.trim()||("CA "+cptE0(ca)),ca_annuel:ca,mois:s.mois,ebe:c.ebe??null,resultat:c.resultat??null,tresorerie:c.tresorerie??null,note:$("pvNote").value.trim()};
+    const{data,error}=await CPT.sb.from("compta_previsionnels").insert(row).select();if(error)return cptFail(error);CPT.PV.push(...data);cptApplyPrev();cptToast("Scénario créé");cptRender()};
   const setActif=async(id,on)=>{
     const{error:e1}=await CPT.sb.from("compta_previsionnels").update({actif:false}).eq("annee",Y).eq("actif",true);if(e1)return cptFail(e1);
     if(on){const{error:e2}=await CPT.sb.from("compta_previsionnels").update({actif:true}).eq("id",id);if(e2)return cptFail(e2)}
     CPT.PV.forEach(p=>{if(p.annee===Y)p.actif=on&&p.id===id});cptApplyPrev();cptToast(on?"Objectifs "+Y+" mis à jour":"Retour à l'objectif du fichier");cptRender()};
   v.querySelectorAll("[data-pvon]").forEach(b=>b.onclick=()=>setActif(+b.dataset.pvon,true));
-  v.querySelectorAll("[data-pvxl]").forEach(inp=>inp.onchange=async()=>{const p=CPT.PV.find(x=>x.id===+inp.dataset.pvxl),f=inp.files[0];if(!p||!f)return;
-    try{const bp=await cptReadModele(f,p.annee);if(!bp)return;
-      const{error}=await CPT.sb.from("compta_previsionnels").update({bp}).eq("id",p.id);
-      if(error)return /bp/.test(error.message||"")?cptToast("Exécutez d'abord equipe/schema_v41.sql dans Supabase"):cptFail(error);
-      p.bp=bp;cptApplyPrev();cptBPOverlay();cptToast("Modèle "+p.annee+" repris : trésorerie, EBE et résultat mensuels");cptRender()}catch(e){cptFail(e)}});
   v.querySelectorAll("[data-pvoff]").forEach(b=>b.onclick=()=>setActif(+b.dataset.pvoff,false));
   v.querySelectorAll("[data-pvdel]").forEach(b=>b.onclick=async()=>{const p=CPT.PV.find(x=>x.id===+b.dataset.pvdel);if(!p||!confirm(`Supprimer le scénario « ${p.nom} » ?`))return;
     const{error}=await CPT.sb.from("compta_previsionnels").delete().eq("id",p.id);if(error)return cptFail(error);CPT.PV=CPT.PV.filter(x=>x.id!==p.id);cptApplyPrev();cptRender()});
