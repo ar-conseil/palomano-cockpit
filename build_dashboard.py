@@ -372,6 +372,12 @@ def main():
     # Rentabilité : comptabilité tenue par Rodolph (Supabase), sinon l'ancienne vue sur les objectifs BP
     import rentabilite
     data["renta"] = rentabilite.depuis_supabase(data)
+    # Prévisionnel choisi dans Comptabilité › Prévisionnels : il remplace l'objectif de CA de l'année
+    data["prev"] = rentabilite.previsionnels()
+    data["objFichier"] = {"objCal": json.loads(json.dumps(data["objCal"])), "annual": dict(data["annual"])}
+    for y, p in data["prev"].items():
+        data["objCal"][y] = p["mois"]
+        data["annual"][y] = p["ca"]
     html = TEMPLATE.read_text(encoding="utf-8").replace(
         "/*__DATA__*/null", json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     OUT.write_text(html, encoding="utf-8")

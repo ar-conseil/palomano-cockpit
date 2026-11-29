@@ -139,6 +139,24 @@ def depuis_supabase(data):
             "maj": dt.datetime.now().isoformat(timespec="minutes")}
 
 
+def previsionnels():
+    """Scénarios actifs de Comptabilité › Prévisionnels : {année: {...}}. Sans accès ou sans table : {}."""
+    url, key = os.environ.get("SUPABASE_URL", "").rstrip("/"), os.environ.get("SUPABASE_SERVICE_KEY", "")
+    if not url or not key:
+        return {}
+    try:
+        rows = _get(url, key, "compta_previsionnels?select=annee,nom,ca_annuel,mois,ebe,resultat,tresorerie&actif=eq.true")
+    except Exception as e:     # schema_v40 pas encore exécuté
+        print("Prévisionnels : table illisible —", e)
+        return {}
+    out = {}
+    for r in rows:
+        m = r.get("mois") or []
+        if len(m) == 12:
+            out[str(r["annee"])] = {"nom": r["nom"], "ca": float(r["ca_annuel"]), "mois": [round(float(v or 0), 2) for v in m],
+                                    "ebe": r.get("ebe"), "resultat": r.get("resultat"), "tresorerie": r.get("tresorerie")}
+    return out
+
 if __name__ == "__main__":   # vérification locale : écritures du LPP regroupées comme le fichier AVENANT
     import sys
     import rodolph_excel as X
