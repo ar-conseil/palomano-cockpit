@@ -88,8 +88,8 @@ def controler(chemin, mois, date_facture, journal):
     if not data.startswith(b"%PDF") or len(data) < 1000:
         return None, "le fichier téléchargé n'est pas un PDF valide"
     emp = hashlib.sha256(data).hexdigest()
-    if emp in journal["empreintes"]:
-        return emp, "déjà téléchargée"
+    if journal["empreintes"].get(emp, {}).get("envoyee"):
+        return emp, "déjà envoyée à Rodolph"
     if date_facture and date_facture[:7] != mois:
         return emp, f"datée du {date_facture}, hors du mois {mois}"
     return emp, None
@@ -174,17 +174,24 @@ def main():
                     mod = importlib.import_module(f"portails.{nom}")
                     r["site_nom"] = mod.NOM
                     trouvees = mod.collecter(page, Identifiants(mod.FICHE), a.mois, dossier)
+                    vues = set()
                     for f in trouvees:
                         emp, pb = controler(f["fichier"], a.mois, f.get("date"), journal)
+                        if not pb and emp in vues:
+                            pb = "même fichier téléchargé deux fois pendant ce passage"
                         if pb:
                             r["ecartees"].append({**f, "raison": pb})
                             continue
-                        journal["empreintes"][emp] = {"site": nom, "fichier": f["fichier"], "vu_le": rapport["lancé_le"], "envoyee": False}
+                        vues.add(emp)
+                        # en mode test rien n'est noté comme vu : un vrai lancement repart de zéro
+                        if a.envoyer:
+                            journal["empreintes"][emp] = {"site": nom, "fichier": f["fichier"], "vu_le": rapport["lancé_le"], "envoyee": False}
                         r["factures"].append({**f, "empreinte": emp, "site_nom": mod.NOM})
                     avant = journal["comptes"].get(nom, {}).get(mois_avant(a.mois))
                     if avant and len(trouvees) < avant / 2:
                         r["alerte"] = f"{len(trouvees)} facture(s) trouvée(s) contre {avant} le mois précédent : à vérifier"
-                    journal["comptes"].setdefault(nom, {})[a.mois] = len(trouvees)
+                    if a.envoyer:
+                        journal["comptes"].setdefault(nom, {})[a.mois] = len(trouvees)
                     if a.envoyer and r["factures"]:
                         envoyer(r["factures"], nom, a.mois)
                         for f in r["factures"]:
