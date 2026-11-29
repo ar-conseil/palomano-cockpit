@@ -38,7 +38,7 @@ PROPOSE = "Rodolph, à vérifier :"               # début du libellé CIC d'une
 AVANT, APRES = 7, 400                           # le paiement arrive entre 7 j avant et 400 j après la facture
 # entrées d'argent qui ne sont jamais un paiement d'école ou de centre
 PAS_GROUPE = re.compile(r"QWEEKLE|YAVIN|^VRST|VERSEMENT ESP|ESPECES|ANCV|\bPRET\b|EMPRUNT|TVA|REMISE CB|REM CB|^CB ", re.I)
-VIREMENT_OU_CHEQUE = re.compile(r"^VIR|VIREMENT|CHQ|CHEQUE|^REM ", re.I)
+VIREMENT_OU_CHEQUE = re.compile(r"^VIR|VIREMENT|CHQ|CHEQUE|^REM |^FACT", re.I)
 # mots trop courants pour reconnaître un organisme
 GENERIQUES = set("""ECOLE ECOLES GROUPE GROUPES SCOLAIRE SCOLAIRES PRIMAIRE MATERNELLE ELEMENTAIRE COLLEGE LYCEE INSTITUT
 CENTRE CENTRES SOCIAL SOCIALE SOCIAUX SOCIOCULTUREL LOISIR LOISIRS ACCUEIL ACCUEILS ALSH ASSOCIATION ASSO AMICALE
@@ -46,7 +46,7 @@ MAIRIE VILLE COMMUNE COMMUNAUTE METROPOLE LILLE EUROPEENNE NORD FRANCE SAINT SAI
 DIRECTION DEPARTEMENT DEPARTEMENTAL REGION REGIONAL SERVICE SERVICES GESTION COMPTABLE COMPTA FINANCES DRFIP DGFIP
 VIREMENT RECU EMIS FACTURE FACTURES REGLEMENT PAIEMENT CHEQUE CHEQUES REMISE SEPA INST INSTANTANE MAISON QUARTIER
 CLUB SECTION ENFANCE JEUNESSE PERISCOLAIRE EXTRASCOLAIRE MERCREDI MERCREDIS VACANCES SEJOUR SORTIE PALOMANO
-PRIVEE PRIVE NOTRE DAME SACRE COEUR JEAN JEANNE PIERRE PAUL MARIE LOUIS JACQUES""".split())
+PRIVEE PRIVE ENTREE ENTREES PARC JEUX PAYS AGGLOMERATION ACM NOTRE DAME SACRE COEUR JEAN JEANNE PIERRE PAUL MARIE LOUIS JACQUES""".split())
 
 
 def plat(s):
@@ -59,21 +59,39 @@ def mots(organisme):
     return {w for w in plat(organisme).split() if len(w) >= 4 and not w.isdigit() and w not in GENERIQUES}
 
 
-def numero_lu(numero, lib):
-    """N° de facture écrit dans le libellé (au moins 4 caractères, pas une simple année)."""
+def chiffres_colles(lib):
+    """Libellé en majuscules où les groupes de chiffres séparés par - : / . ou un espace sont recollés
+    (« 20261022-000289 », « 20260804 000211 », « N FACT:20261007000268 » → mêmes chiffres)."""
+    return re.sub(r"(?<=\d)[\s\-:/.]+(?=\d)", "", str(lib or "").upper())
+
+
+def numero_lu(numero, lib_brut):
+    """N° de facture écrit dans le libellé du relevé.
+    N° long (10 chiffres ou plus, ex. 20261022-000289) : ses chiffres doivent se suivre dans le libellé.
+    N° court (4 à 9 caractères, pas une simple année) : il doit y être isolé. Moins de 4 caractères : pas une preuve."""
+    d = re.sub(r"\D", "", str(numero or ""))
+    if len(d) >= 10:
+        return d in chiffres_colles(lib_brut)
     n = plat(numero).replace(" ", "")
     if len(n) < 4 or re.fullmatch(r"(19|20)\d\d", n):
         return False
+    lib = plat(lib_brut)
     if n.isdigit():
         return re.search(r"(?<![0-9])0*" + n + r"(?![0-9])", lib) is not None
     return re.search(r"(?<![A-Z0-9])" + re.escape(n) + r"(?![0-9])", lib.replace(" ", "")) is not None
 
 
+def sans_payeur_public(lib):
+    """« VIR SGC VILLENEUVE D ASCQ 1605… » : la ville du service de gestion comptable n'est pas le client
+    (elle paie pour plusieurs communes) ; elle est retirée avant de chercher le nom de l'organisme."""
+    return re.sub(r"^\s*VIR\s+(SGC|DRFIP|DGFIP|TRESORERIE|TRESOR PUBLIC)\b[^0-9]*", "VIR ", str(lib or ""), flags=re.I)
+
+
 def preuve(f, b):
     """'numero', 'nom' ou None : ce qui, dans le libellé du relevé, désigne cette facture."""
-    lib = plat(b["libelle"])
-    if numero_lu(f["numero"], lib):
+    if numero_lu(f["numero"], b["libelle"]):
         return "numero"
+    lib = plat(sans_payeur_public(b["libelle"]))
     if any(f" {w} " in lib for w in mots(f["organisme"])):
         return "nom"
     return None
