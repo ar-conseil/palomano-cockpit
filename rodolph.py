@@ -210,6 +210,7 @@ REGLES = [
 BQ_IN = re.compile(r"QWEEKLE.*SWEEP|TRANSFERT YAVIN|^VIR SGC|COMMUNITY|UNION FRANCAISE|DRFIP.*ANCV|^VRST|^REM CHQ|CENTRE SOCIAL|PROXI|COMMUNE|MAIRIE", re.I)
 BQ_OUT = re.compile(r"DIRECTION GENERALE.*TVA|DGFIP.*TVA|^RELEVE CARTE|REMBOURSEMENT EMPRUNT|ECHEANCE PRET", re.I)
 MOIS_PRECEDENT = {"641100", "645100", "645500"}   # salaires et cotisations : passés au mois de la période travaillée
+FRANCHISEUR = {"613550", "628110", "628120", "651000", "651100", "651200"}   # redevances facturées par le franchiseur
 
 
 def regle(lib):
@@ -283,6 +284,23 @@ def banque():
         if not r:
             inconnues.append(b)
             continue
+        if r["compte"] in FRANCHISEUR:
+            # Une facture du franchiseur regroupe plusieurs redevances (pourcentage du CA, DSI, location des décors…),
+            # déjà passées au grand livre au mois facturé, et se paie d'un seul virement le mois suivant :
+            # le virement est rattaché à ces écritures, jamais recompté comme une nouvelle charge.
+            lots = {}
+            for e in ecr:
+                if (str(e["compte"]) in FRANCHISEUR and e["sens"] == "D" and e.get("source") != "banque" and e["id"] not in used
+                        and 0 <= (d - dt.date.fromisoformat(e["date"])).days <= 75):
+                    lots.setdefault(e["date"][:7], []).append(e)
+            if lots:
+                ttc = {k: sum(float(e["ht"]) + float(e["tva"] or 0) for e in v) for k, v in lots.items()}
+                k = min(ttc, key=lambda m: abs(ttc[m] - t))
+                af.sb(f"compta_banque?cle=eq.{urllib.parse.quote(b['cle'], safe='')}", {"ecriture_id": lots[k][0]["id"],
+                      "note": f"Rodolph : facture franchiseur de {k[5:]}/{k[:4]} ({len(lots[k])} lignes), écart {t - ttc[k]:+.2f} € TTC"}, "PATCH")
+                used.update(e["id"] for e in lots[k])
+                n_match += 1
+                continue
         date = fin_mois(mois_moins(b["date"][:7], 1)) if r["compte"] in MOIS_PRECEDENT and d.day <= 25 else b["date"]
         # salaire ou cotisation déjà passé pour ce mois (bulletin, avis du cabinet) avec un autre montant : pas de doublon
         deja = [e for e in ecr if str(e["compte"]) == r["compte"] and e["date"][:7] == date[:7] and not (e.get("commentaire") or "").startswith(PROV_TAG)
@@ -296,7 +314,8 @@ def banque():
         remplacer_provision(ecr, r["compte"], r["fournisseur"], date[:7])
         ht = round(t / (1 + r["taux"]), 2)
         row = {"date": date, "compte": r["compte"], "fournisseur": r["fournisseur"], "libelle": r["libelle"], "taux": r["taux"],
-               "sens": "D", "ht": ht, "tva": round(t - ht, 2), "statut": "ok", "source": "banque", "banque_cle": b["cle"],
+               "sens": "D", "ht": ht, "tva": round(t - ht, 2), "statut": "a_verifier" if r["compte"] in FRANCHISEUR else "ok",
+               "source": "banque", "banque_cle": b["cle"],
                "commentaire": f"Relevé CIC du {b['date'][8:10]}/{b['date'][5:7]} : {b['libelle'][:120]} (Rodolph)"}
         e = insert([row])[0]
         ecr.append(e)
