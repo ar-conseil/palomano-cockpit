@@ -1,0 +1,30 @@
+# TEMPORAIRE (branche de travail uniquement, à retirer avant la fusion) :
+# vérifie que le robot se connecte à la nouvelle plateforme Qweekle et lit les données.
+# Lecture seule, rien n'est écrit ni publié ; le journal n'affiche que des nombres sans montant.
+name: Essai Qweekle (nouvelle plateforme)
+on:
+  push:
+    branches: [claude/project-thread-izj654]
+    paths: [sync_commandes.py, sync_ventes.py, .github/workflows/essai-qweekle.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Commandes des anniversaires (lecture seule)
+        env:
+          QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
+          QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
+        run: python sync_commandes.py --essai
+      - name: Ventes de caisse (lecture seule)
+        if: always()
+        env:
+          QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
+          QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
+        run: python sync_ventes.py --essai

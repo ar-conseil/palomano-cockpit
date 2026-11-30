@@ -5,11 +5,13 @@
 //    back-office Qweekle avec le compte dédié (secrets QWEEKLE_EMAIL / QWEEKLE_PASSWORD) : options (dont
 //    Animateur), total, acompte et reste à payer arrivent en quelques secondes. Même logique que sync_commandes.py,
 //    qui repasse régulièrement en filet de sécurité (options ajoutées sans paiement, par exemple).
+// Depuis fin novembre 2026, Qweekle est sur palomano.qweekle.app : la commande est lue en JSON
+// (POST /api/auth/login, GET /api/sellings/orders/{id}, montants en centimes), comme sync_commandes.py.
 // Déployée sans vérification JWT : c'est la clé de l'adresse qui protège.
 
 const SB = Deno.env.get("SUPABASE_URL")!;
 const SR = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const QW = (Deno.env.get("QWEEKLE_URL") ?? "https://palomano.qweekle.com").replace(/\/$/, "");
+const QW = (Deno.env.get("QWEEKLE_URL") ?? "https://palomano.qweekle.app").replace(/\/$/, "");
 const QU = Deno.env.get("QWEEKLE_EMAIL") ?? "";
 const QP = Deno.env.get("QWEEKLE_PASSWORD") ?? "";
 const UA = "Mozilla/5.0 (PalomanoDashboard)";
@@ -45,106 +47,77 @@ class Jar {
   get header() { return [...this.c].map(([k, v]) => `${k}=${v}`).join("; "); }
 }
 
-async function qget(jar: Jar, path: string, form?: Record<string, string>) {
+// Appel JSON au back-office (la session suit les cookies, redirections comprises)
+// deno-lint-ignore no-explicit-any
+async function qapi(jar: Jar, path: string, body?: unknown): Promise<any> {
   let url = path.startsWith("http") ? path : QW + path;
-  let method = form ? "POST" : "GET";
-  let body: string | undefined = form ? new URLSearchParams(form).toString() : undefined;
+  let method = body !== undefined ? "POST" : "GET";
+  let data: string | undefined = body !== undefined ? JSON.stringify(body) : undefined;
   for (let i = 0; i < 6; i++) {
-    const headers: Record<string, string> = { Cookie: jar.header, "User-Agent": UA, "Accept-Language": "fr-FR,fr" };
-    if (body) headers["Content-Type"] = "application/x-www-form-urlencoded";
-    const r = await fetch(url, { method, headers, body, redirect: "manual" });
+    const headers: Record<string, string> = { Cookie: jar.header, "User-Agent": UA, "Accept-Language": "fr-FR,fr",
+                                              Accept: "application/json" };
+    if (data) headers["Content-Type"] = "application/json";
+    const r = await fetch(url, { method, headers, body: data, redirect: "manual" });
     jar.take(r);
     const loc = r.headers.get("location");
     if (r.status >= 300 && r.status < 400 && loc) {
       await r.body?.cancel();
-      url = new URL(loc, url).href; method = "GET"; body = undefined;
+      url = new URL(loc, url).href; method = "GET"; data = undefined;
       continue;
     }
-    return { url, text: await r.text() };
+    const t = await r.text();
+    if (r.status === 401 || r.status === 419) throw new Error("session Qweekle perdue");
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`Qweekle ${r.status} sur ${new URL(url).pathname}`);
+    try { return JSON.parse(t); } catch { throw new Error("réponse Qweekle non JSON (format modifié ?)"); }
   }
   throw new Error("trop de redirections Qweekle");
 }
 
-const unesc = (s: string) =>
-  s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d));
-const text = (h: string) => unesc((h ?? "").replace(/<[^>]+>/g, " ")).replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
-const money = (s: string) => {
-  const v = parseFloat((s ?? "").replace(/[\s\u00a0]/g, "").replace(/[^\d,.\-]/g, "").replace(",", "."));
-  return Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
-};
-const attr = (tag: string, name: string) => {
-  const m = tag.match(new RegExp(`\\b${name}="([^"]*)"`));
-  return m ? unesc(m[1]) : null;
-};
-
 async function login(jar: Jar) {
-  const { text: page } = await qget(jar, "/login");
-  const form: Record<string, string> = {};
-  for (const tag of page.match(/<input\b[^>]*>/g) ?? []) {
-    const n = attr(tag, "name");
-    if (n) form[n] = attr(tag, "value") ?? "";
-  }
-  Object.assign(form, { username: QU, password: QP, login: "" });
-  const { url } = await qget(jar, "/login", form);
-  if (/\/login\/?$/.test(url)) throw new Error("connexion Qweekle refusée (compte dédié ?)");
+  const r = await qapi(jar, "/api/auth/login", { username: QU, password: QP });
+  if (!r?.success) throw new Error("connexion Qweekle refusée (compte dédié ?)" + (r?.message ? ` [${r.message}]` : ""));
 }
 
-// Fiche de la réservation (data-booking_url) dans la liste du jour de la fête
-async function panelUrl(jar: Jar, day: string, bookingId: string) {
-  const [y, m, d] = day.split("-");
-  const fr = `${d}/${m}/${y}`;
-  const q = new URLSearchParams({
-    "filters[agendas__start_at]": "", "filters[agendas__from_at]": fr, "filters[agendas__to_at]": fr,
-    "filters[activities__label]": "Anniversaire", "filters[agenda_bookings__expirated]": "0",
-  });
-  for (let page = 1; page < 6; page++) {
-    q.set("page", String(page));
-    const { url, text: html } = await qget(jar, `/planning/v2/bookings?${q}`);
-    if (/\/login\/?$/.test(url)) throw new Error("session Qweekle perdue");
-    const rows = (html.match(/<tr\b[\s\S]*?<\/tr>/g) ?? []).filter((r) => r.includes("data-booking_url"));
-    if (!rows.length) break;
-    const row = rows.find((r) => r.includes(`data-booking_id="${bookingId}"`)) ??
-      rows.find((r) => r.includes(bookingId));
-    const m = row?.match(/data-booking_url="([^"]+)"/);
-    if (m) return unesc(m[1]);
+// Commande à partir de l'identifiant reçu par le webhook (ou, à défaut, via la réservation)
+// deno-lint-ignore no-explicit-any
+async function readOrder(jar: Jar, order: string, bookingId?: string): Promise<any> {
+  const direct = await qapi(jar, `/api/sellings/orders/${encodeURIComponent(order)}`).catch(() => null);
+  if (direct?.order) return direct.order;
+  for (const [k, v] of [["filter[order_id]", order], ["filter[order_number]", order]]) {
+    const q = new URLSearchParams({ [k]: v, "filter[with_cancelled]": "true", page: "1" });
+    const r = await qapi(jar, `/api/bookings?${q}`).catch(() => null);
+    // deno-lint-ignore no-explicit-any
+    const b = (r?.data ?? []).find((x: any) => !bookingId || x.id === bookingId) ?? r?.data?.[0];
+    if (b?.order_id) {
+      const o = await qapi(jar, `/api/sellings/orders/${encodeURIComponent(b.order_id)}`);
+      if (o?.order) return o.order;
+    }
   }
   return null;
 }
 
 type Line = { q: number; p: string; m: number | null; formule: boolean };
 const FORMULE = /^(palo-?fiesta|anniversaire\b)/i;
+const cents = (v: unknown) => typeof v === "number" ? Math.round(v) / 100 : null;
 
-function parsePanel(h: string) {
-  const out = { commande: "", lignes: [] as Line[], total: null as number | null, encaisse: null as number | null,
-                reste: null as number | null };
-  out.commande = (text(h).match(/Commande N°\s*([A-Z]-[\d-]+)/) ?? [])[1] ?? "";
-  let last: Line | null = null;
-  for (const tb of h.match(/<table\b[\s\S]*?<\/table>/g) ?? []) {
-    for (const tr of tb.match(/<tr\b[\s\S]*?<\/tr>/g) ?? []) {
-      const cells = [...tr.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => text(c[1]));
-      if (cells.length >= 3 && /^\d+$/.test(cells[0])) {
-        last = { q: +cells[0], p: cells[1], m: money(cells[2]), formule: FORMULE.test(cells[1]) };
-        out.lignes.push(last);
-        continue;
-      }
-      const joined = cells.join(" ");
-      if (cells.length <= 2 && / - \d\d\/\d\d\/\d{4} \d\d:\d\d/.test(joined) && !/^\d\d\/\d\d\/\d{4} [A-Z]-/.test(joined)) {
-        if (last) last.formule = true;            // produit qui porte les créneaux réservés = la formule
-        continue;
-      }
-      if (cells.length === 2) {
-        const lab = cells[0].toLowerCase();
-        if (lab.startsWith("total de la commande")) out.total = money(cells[1]);
-        else if (lab.startsWith("paiements encaiss")) out.encaisse = money(cells[1]);
-        else if (lab === "solde" || lab.startsWith("paiements attendus")) out.reste = money(cells[1]);
-      }
-    }
+// deno-lint-ignore no-explicit-any
+function parseOrder(o: any) {
+  const out = { commande: String(o?.number ?? ""), lignes: [] as Line[], total: null as number | null,
+                encaisse: null as number | null, reste: null as number | null };
+  for (const it of o?.items ?? []) {
+    if (it.type === "DEPOSIT" || it.type === "PAID_DEPOSIT") continue;      // acompte et sa déduction
+    const label = String(it.label ?? "").trim();
+    const slots = (it.bookings ?? []).length > 0;                           // porte les créneaux = la formule
+    out.lignes.push({ q: Number(it.qty ?? 0), p: label, m: cents(it.amount), formule: FORMULE.test(label) || slots });
   }
-  if (out.total !== null) {
-    out.encaisse = out.encaisse ?? 0;
-    if (out.reste === null) out.reste = Math.round((out.total - out.encaisse) * 100) / 100;
+  if (typeof o?.totals?.order === "number") {
+    out.total = cents(o.totals.order);
+    // deno-lint-ignore no-explicit-any
+    const paid = (o.transactions ?? []).reduce((a: number, t: any) =>
+      a + (t.refunded_at || t.is_psp_refunded ? 0 : Number(t.amount ?? 0)), 0);
+    out.encaisse = cents(paid);
+    out.reste = Math.max(Math.round(((out.total ?? 0) - (out.encaisse ?? 0)) * 100) / 100, 0);
   }
   return out;
 }
@@ -160,14 +133,13 @@ async function refreshOrder(order: string, bookingId?: string) {
       "&select=id,date,qweekle_booking,option_animateur,commande,paiement&order=id&limit=1");
     if (!rows?.length) return log(order, "commande non lue : anniversaire introuvable");
     const a = rows[0];
-    const bid = bookingId || a.qweekle_booking;
-    if (!bid) return log(order, "commande non lue : n° de réservation inconnu (lue au prochain passage)");
+    const bid = bookingId || a.qweekle_booking || undefined;
     const jar = new Jar();
     await login(jar);
-    const url = await panelUrl(jar, a.date, bid);
-    if (!url) return log(order, "commande non lue : fiche introuvable dans Qweekle");
-    const o = parsePanel((await qget(jar, url)).text);
-    if (o.total === null && !o.lignes.length) return log(order, "commande non lue : fiche illisible (format Qweekle modifié ?)");
+    const raw = await readOrder(jar, order, bid);
+    if (!raw) return log(order, "commande non lue : commande introuvable dans Qweekle");
+    const o = parseOrder(raw);
+    if (o.total === null && !o.lignes.length) return log(order, "commande non lue : commande illisible (format Qweekle modifié ?)");
     const opts = o.lignes.filter((l) => !l.formule).map((l) => ({ q: l.q, p: l.p }));
     const anim = opts.some((l) => /animat/i.test(l.p));
     const pay = o.total === null ? null : o.total > 0 && (o.reste ?? 0) <= 0.009 ? "paye" : (o.encaisse ?? 0) > 0 ? "acompte" : "non_paye";
