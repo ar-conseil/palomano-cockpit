@@ -288,9 +288,10 @@ def banque():
             # Une facture du franchiseur regroupe plusieurs redevances (pourcentage du CA, DSI, location des décors…),
             # déjà passées au grand livre au mois facturé, et se paie d'un seul virement le mois suivant :
             # le virement est rattaché à ces écritures, jamais recompté comme une nouvelle charge.
+            payes = {e["date"][:7] for e in ecr if e["id"] in used and str(e["compte"]) in FRANCHISEUR}   # facture déjà réglée
             lots = {}
             for e in ecr:
-                if (str(e["compte"]) in FRANCHISEUR and e["sens"] == "D" and e.get("source") != "banque" and e["id"] not in used
+                if (str(e["compte"]) in FRANCHISEUR and e["sens"] == "D" and e.get("source") != "banque" and e["date"][:7] not in payes
                         and 0 <= (d - dt.date.fromisoformat(e["date"])).days <= 75):
                     lots.setdefault(e["date"][:7], []).append(e)
             if lots:
