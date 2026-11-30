@@ -244,8 +244,40 @@ def classer(lignes, plan, histo):
     return {x["cle"]: x for x in json.loads(txt).get("lignes", [])}
 
 
+def nom_sur_ligne(e, U):
+    return any(len(w) >= 4 and w in U for w in re.split(r"[^A-ZÀ-Ü0-9]+", str(e["fournisseur"]).upper()))
+
+
+def carte_compatible(b, e, nom):
+    """Achat carte : payé le jour même. L'écriture doit être datée à 10 jours près avec le nom du commerçant,
+    ou à 3 jours près au centime (libellés carte comme FACEBK pour Meta)."""
+    dd = abs((dt.date.fromisoformat(b["date"]) - dt.date.fromisoformat(e["date"])).days)
+    return dd <= 10 if nom else dd <= 3
+
+
+def verifier_liens_carte(ecr):
+    """Défait les rapprochements carte faits avant cette règle et qui ne la respectent pas (ex. un abonnement d'octobre
+    relié à la facture d'août, ou un achat relié à une autre dépense du même montant). La ligne est ensuite retraitée."""
+    by_id = {e["id"]: e for e in ecr}
+    n = 0
+    for b in af.sb_all("compta_banque?select=cle,date,libelle,montant,ecriture_id&compte=eq.cb&ecriture_id=not.is.null&date=gte.2026-10-01"):
+        e = by_id.get(b["ecriture_id"])
+        if not e or e.get("banque_cle") == b["cle"]:
+            continue        # écriture créée à partir de cette ligne : rien à vérifier
+        if not carte_compatible(b, e, nom_sur_ligne(e, b["libelle"].upper())):
+            af.sb(f"compta_banque?cle=eq.{urllib.parse.quote(b['cle'], safe='')}",
+                  {"ecriture_id": None, "note": f"Rodolph : rapprochement avec « {e['fournisseur']} » du {e['date'][8:10]}/{e['date'][5:7]} annulé (dates trop éloignées)"}, "PATCH")
+            n += 1
+    if n:
+        note(f"carte : {n} rapprochement(s) douteux annulé(s), lignes retraitées")
+
+
 def banque():
-    lignes = af.sb_all("compta_banque?select=cle,date,libelle,montant,ecriture_id,ignore,note&ecriture_id=is.null&ignore=eq.false&date=gte.2026-01-01")
+    try:
+        verifier_liens_carte(ecritures("2025-12-01"))
+    except Exception as ex:
+        note(f"vérification des rapprochements carte impossible : {ex}")
+    lignes = af.sb_all("compta_banque?select=cle,compte,date,libelle,montant,ecriture_id,ignore,note&ecriture_id=is.null&ignore=eq.false&date=gte.2026-01-01")
     todo = [b for b in lignes if float(b["montant"]) < 0 and not BQ_OUT.search(b["libelle"])]
     if not todo:
         return
@@ -266,9 +298,11 @@ def banque():
             dd = (d - dt.date.fromisoformat(e["date"])).days
             if ecart > .05 or dd < -20 or dd > 75:
                 continue
-            nom = any(len(w) >= 4 and w in U for w in re.split(r"[^A-ZÀ-Ü0-9]+", str(e["fournisseur"]).upper()))
+            nom = nom_sur_ligne(e, U)
             if ecart > .005 and not nom:
                 continue        # au centime près, ou bien le nom du fournisseur figure sur la ligne
+            if b.get("compte") == "cb" and not carte_compatible(b, e, nom):
+                continue
             sc = abs(dd) - (100 if nom else 0)
             if sc < bd:
                 best, bd = e, sc
