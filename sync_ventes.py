@@ -37,7 +37,7 @@ def state(ok, msg):
 LABEL = {"categories": "category_label", "subcategories": "subcategory_label", "products": "product_label"}
 
 
-def rows(payload, level):
+def report_rows(payload, level):
     """Réponse JSON d'un rapport → [{label, nbr, visiteurs, ventes, ht}] (None si format inattendu)."""
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, list):
@@ -62,7 +62,7 @@ def essai():
         day = today - dt.timedelta(days=i)
         n = {}
         for niveau, level in LEVELS:
-            r = rows(q.api(f"/api/reports/{level}", [("date_start", f"{day:%Y-%m-%d}"), ("date_end", f"{day:%Y-%m-%d}"),
+            r = report_rows(q.api(f"/api/reports/{level}", [("date_start", f"{day:%Y-%m-%d}"), ("date_end", f"{day:%Y-%m-%d}"),
                                                     ("without_deposit_products", "false")]), level)
             if r is None:
                 raise SystemExit(f"Essai ventes : rapport {level} illisible")
@@ -86,7 +86,7 @@ def main():
         def read(day, level):
             d = f"{day:%Y-%m-%d}"
             r = q.api(f"/api/reports/{level}", [("date_start", d), ("date_end", d), ("without_deposit_products", "false")])
-            return rows(r, level), [LABEL[level], "qty", "visitor_count", "sale_count", "amount"]
+            return report_rows(r, level), [LABEL[level], "qty", "visitor_count", "sale_count", "amount"]
 
         today = dt.datetime.now(ZoneInfo("Europe/Paris")).date()
         have = {r["date"] for r in sb("ventes_jour?niveau=eq.cat&select=date", prefer="") or []}
