@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Lit la commande Qweekle de chaque anniversaire (back-office palomano.qweekle.com, compte dédié)
+Lit la commande Qweekle de chaque anniversaire (back-office palomano.qweekle.app, compte dédié)
 et la recopie dans l'espace équipe :
 
   · anniversaires.commande          produits de la commande, quantité + nom, SANS montant
@@ -11,15 +11,21 @@ et la recopie dans l'espace équipe :
                                     lisible par la direction et les responsables seulement (RLS)
 
 L'export « Liste des réservations » (import_qweekle.py) n'a ni les options ni les montants : ils ne
-sont que dans la fiche de la commande. On lit donc la liste des réservations « Anniversaire »
-(de J-14 à J+400) puis la fiche de chacune. Lancé après import_qweekle.py (les anniversaires
+sont que dans la commande. On lit donc la liste des réservations « Anniversaire » actives
+(de J-14 à J+400) puis la commande de chacune. Lancé après import_qweekle.py (les anniversaires
 existent déjà) ; rattachement par date + nom du client.
 
+Depuis fin novembre 2026, Qweekle est sur une nouvelle plateforme (palomano.qweekle.app) : les
+pages du back-office sont construites dans le navigateur à partir de données JSON (/api/...). On lit
+directement ces données, avec la même session que le back-office :
+  POST /api/auth/login                       {"username", "password"} → {"success": true}
+  GET  /api/bookings?filter[...]             réservations (pages de 30)
+  GET  /api/sellings/orders/{id}             commande : lignes, totaux (en centimes), paiements
+
 Variables : QWEEKLE_EMAIL, QWEEKLE_PASSWORD (secrets GitHub, compte Qweekle dédié),
-            SUPABASE_URL, SUPABASE_SERVICE_KEY. QWEEKLE_URL (défaut https://palomano.qweekle.com).
+            SUPABASE_URL, SUPABASE_SERVICE_KEY. QWEEKLE_URL (défaut https://palomano.qweekle.app).
 """
 import datetime as dt
-import html
 import http.cookiejar
 import json
 import os
@@ -27,14 +33,18 @@ import re
 import sys
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
+from zoneinfo import ZoneInfo
 
-BASE = os.environ.get("QWEEKLE_URL", "https://palomano.qweekle.com").rstrip("/")
+BASE = os.environ.get("QWEEKLE_URL", "https://palomano.qweekle.app").rstrip("/")
 USER, PWD = os.environ.get("QWEEKLE_EMAIL", ""), os.environ.get("QWEEKLE_PASSWORD", "")
 SB_URL, SB_KEY = os.environ.get("SUPABASE_URL", "").rstrip("/"), os.environ.get("SUPABASE_SERVICE_KEY", "")
 PAST_DAYS, AHEAD_DAYS = 14, 400
+PARIS = ZoneInfo("Europe/Paris")
 FORMULE = re.compile(r"^(palo-?fiesta|anniversaire\b)", re.I)        # la formule elle-même, pas une option
+ACOMPTE_TYPES = {"DEPOSIT", "PAID_DEPOSIT"}                          # acompte et sa déduction : pas des options
 
 
 # ───────────── Supabase ─────────────
@@ -55,101 +65,99 @@ def state(ok, msg):
     print("Commandes Qweekle : " + msg)
 
 
-# ───────────── Qweekle (session du back-office) ─────────────
+# ───────────── Qweekle (session du back-office, données JSON) ─────────────
 class Qweekle:
     def __init__(self):
         self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        self.op.addheaders = [("User-Agent", "Mozilla/5.0 (PalomanoDashboard)"), ("Accept-Language", "fr-FR,fr")]
+        self.op.addheaders = [("User-Agent", "Mozilla/5.0 (PalomanoDashboard)"), ("Accept-Language", "fr-FR,fr"),
+                              ("Accept", "application/json")]
 
-    def get(self, url, data=None):
-        url = url if url.startswith("http") else BASE + url
-        body = urllib.parse.urlencode(data).encode() if data is not None else None
-        with self.op.open(urllib.request.Request(url, data=body), timeout=45) as r:
-            return r.geturl(), r.read().decode("utf-8", "replace")
+    def api(self, path, params=None, body=None):
+        """Appel JSON au back-office. params : liste de couples (les filtres peuvent se répéter)."""
+        url = path if path.startswith("http") else BASE + path
+        if params:
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"} if data else {})
+        try:
+            with self.op.open(req, timeout=45) as r:
+                raw = r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 419):
+                raise PermissionError("session Qweekle perdue")
+            raise RuntimeError(f"Qweekle {e.code} sur {urllib.parse.urlsplit(url).path}")
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise RuntimeError(f"réponse non JSON sur {urllib.parse.urlsplit(url).path} (format Qweekle modifié ?)")
 
     def login(self):
-        _, page = self.get("/login")
-        form = {n: html.unescape(v) for n, v in
-                re.findall(r'<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"', page)}
-        form.update({"username": USER, "password": PWD, "login": ""})
-        url, _ = self.get("/login", form)
-        if url.rstrip("/").endswith("/login"):
-            raise PermissionError("connexion refusée (identifiant ou mot de passe Qweekle du compte dédié ?)")
+        r = self.api("/api/auth/login", body={"username": USER, "password": PWD})
+        if not (isinstance(r, dict) and r.get("success")):
+            why = (r or {}).get("message", "") if isinstance(r, dict) else ""
+            raise PermissionError("connexion refusée (identifiant ou mot de passe Qweekle du compte dédié ?)"
+                                  + (f" [{why}]" if why else ""))
 
-    def bookings(self, d0, d1):
-        """URLs des fiches des réservations « Anniversaire » entre d0 et d1."""
-        urls = []
-        for page in range(1, 60):
-            q = urllib.parse.urlencode({"filters[agendas__start_at]": "", "filters[agendas__from_at]": f"{d0:%d/%m/%Y}",
-                                        "filters[agendas__to_at]": f"{d1:%d/%m/%Y}",
-                                        "filters[activities__label]": "Anniversaire",
-                                        "filters[agenda_bookings__expirated]": "0", "page": page})
-            url, txt = self.get(f"/planning/v2/bookings?{q}")
-            if url.rstrip("/").endswith("/login"):
-                raise PermissionError("session Qweekle perdue")
-            rows = [r for r in re.findall(r"<tr\b.*?</tr>", txt, re.S) if "data-booking_url" in r]
-            if not rows:
+    def bookings(self, d0, d1, activity="Anniversaire"):
+        """Réservations actives (non annulées) de l'activité, dont le créneau est entre d0 et d1."""
+        out = []
+        for page in range(1, 200):
+            r = self.api("/api/bookings", [("page", page), ("filter[activated]", "true"),
+                                           ("filter[with_cancelled]", "false"),
+                                           ("filter[agenda.starts_between]", f"{d0:%Y-%m-%d}T00:00:00"),
+                                           ("filter[agenda.starts_between]", f"{d1:%Y-%m-%d}T23:59:59"),
+                                           ("filter[activities.label]", activity), ("sort", "start_at")])
+            rows = r.get("data") if isinstance(r, dict) else None
+            if not isinstance(rows, list):
+                raise RuntimeError("liste des réservations illisible (format Qweekle modifié ?)")
+            out += rows
+            if len(rows) < int((r.get("metadata") or {}).get("perPage") or 30):
                 break
-            for r in rows:
-                if re.search(r"Entr[ée]e\s+Enfant\s+Anniversaire", text(r), re.I):
-                    continue                      # 2e ligne de la même commande
-                m = re.search(r'data-booking_url="([^"]+)"', r)
-                if m:
-                    urls.append(html.unescape(m.group(1)))
-        return list(dict.fromkeys(urls))
+        return out
+
+    def order(self, order_id):
+        r = self.api(f"/api/sellings/orders/{urllib.parse.quote(order_id)}")
+        return r.get("order") if isinstance(r, dict) else None
 
 
-def text(h):
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", h or "")).replace("\xa0", " ")).strip()
-
-
-def money(s):
-    s = re.sub(r"[^\d,.\-]", "", (s or "").replace("\xa0", "").replace(" ", "")).replace(",", ".")
-    try:
-        return round(float(s), 2)
-    except ValueError:
+def local(iso):
+    """« 2026-11-15T14:00:00+01:00 » → datetime heure de Paris, sans fuseau."""
+    if not iso:
         return None
+    d = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    return (d.astimezone(PARIS) if d.tzinfo else d).replace(tzinfo=None)
 
 
-def parse_panel(h):
-    """Fiche d'une réservation → client, date de la fête, n° de commande, produits, montants."""
-    out = {"client": "", "start": None, "commande": "", "lignes": [], "total": None, "encaisse": None, "reste": None,
-           "annule": False}
-    m = re.search(r"<h4[^>]*>(.*?)</h4>", h, re.S)
-    out["client"] = text(m.group(1)) if m else ""
-    rib = re.search(r'booking_state_ribbon[^"]*"[^>]*>(.*?)</div>', h, re.S)
-    out["annule"] = bool(rib and re.search(r"annul", text(rib.group(1)), re.I))
-    m = re.search(r"Commande N°\s*([A-Z]-[\d-]+)", text(h))
-    out["commande"] = m.group(1) if m else ""
-    last = None
-    for tb in re.findall(r"<table\b.*?</table>", h, re.S):
-        for tr in re.findall(r"<tr\b.*?</tr>", tb, re.S):
-            cells = [text(c) for c in re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", tr, re.S)]
-            if len(cells) >= 3 and re.fullmatch(r"\d+", cells[0]):
-                last = {"q": int(cells[0]), "p": cells[1], "m": money(cells[2]), "formule": bool(FORMULE.match(cells[1]))}
-                out["lignes"].append(last)
-                continue
-            joined = " ".join(cells)
-            sub = re.search(r"(.+?) - (\d\d/\d\d/\d{4} \d\d:\d\d)", joined)
-            if sub and len(cells) <= 2 and not re.match(r"\d\d/\d\d/\d{4} [A-Z]-", joined):
-                if last:
-                    last["formule"] = True        # produit qui porte les créneaux réservés = la formule
-                when = dt.datetime.strptime(sub.group(2), "%d/%m/%Y %H:%M")
-                if out["start"] is None or ("anniversaire" in sub.group(1).lower() and when < out["start"]):
-                    out["start"] = when
-                continue
-            if len(cells) == 2:
-                lab = cells[0].lower()
-                if lab.startswith("total de la commande"):
-                    out["total"] = money(cells[1])
-                elif lab.startswith("paiements encaiss"):
-                    out["encaisse"] = money(cells[1])
-                elif lab == "solde" or lab.startswith("paiements attendus"):
-                    out["reste"] = money(cells[1])
-    if out["total"] is not None:
-        out["encaisse"] = out["encaisse"] or 0.0
-        if out["reste"] is None:
-            out["reste"] = round(out["total"] - out["encaisse"], 2)
+def cents(v):
+    return round(v / 100, 2) if isinstance(v, (int, float)) else None
+
+
+def parse_order(o, booking=None):
+    """Commande JSON → client, date de la fête, n° de commande, produits, montants (en euros)."""
+    out = {"client": "", "start": None, "commande": o.get("number") or "", "lignes": [], "total": None,
+           "encaisse": None, "reste": None, "annule": bool(re.search(r"cancel|annul", str(o.get("status")), re.I))}
+    c = o.get("client") or (booking or {}).get("client") or {}
+    out["client"] = " ".join(x for x in (c.get("firstname"), c.get("lastname")) if x) or (c.get("society") or "")
+    for it in o.get("items") or []:
+        if it.get("type") in ACOMPTE_TYPES:
+            continue
+        label = (it.get("label") or "").strip()
+        starts = [local(b.get("agenda_activity_start_at") or b.get("start_at")) for b in it.get("bookings") or []]
+        starts = [s for s in starts if s]
+        formule = bool(FORMULE.match(label)) or bool(starts)   # produit qui porte les créneaux réservés = la formule
+        out["lignes"].append({"q": int(it.get("qty") or 0), "p": label, "m": cents(it.get("amount")), "formule": formule})
+        for s in starts:
+            if out["start"] is None or s < out["start"]:
+                out["start"] = s
+    if out["start"] is None and booking:
+        out["start"] = local(booking.get("agenda_activity_start_at"))
+    t = o.get("totals") or {}
+    if isinstance(t.get("order"), (int, float)):
+        out["total"] = cents(t["order"])
+        paid = sum(x.get("amount") or 0 for x in o.get("transactions") or []
+                   if not x.get("refunded_at") and not x.get("is_psp_refunded"))
+        out["encaisse"] = cents(paid)
+        out["reste"] = round(max(out["total"] - out["encaisse"], 0), 2)
     return out
 
 
@@ -166,7 +174,33 @@ def paiement(o):
     return "acompte" if (o["encaisse"] or 0) > 0 else "non_paye"
 
 
+def essai():
+    """--essai : connexion et lecture seules, rien n'est écrit. N'affiche que des nombres sans montant
+    (les journaux GitHub Actions d'un dépôt public sont visibles par tous)."""
+    today = dt.date.today()
+    q = Qweekle()
+    q.login()
+    print("Essai Qweekle : connexion OK")
+    books = q.bookings(today - dt.timedelta(days=PAST_DAYS), today + dt.timedelta(days=AHEAD_DAYS))
+    ids = list(dict.fromkeys(b["order_id"] for b in books if b.get("order_id")))
+    print(f"Essai Qweekle : {len(books)} réservations anniversaire, {len(ids)} commandes")
+    ok = opt = paid = 0
+    for oid in ids[:15]:
+        raw = q.order(oid)
+        time.sleep(0.15)
+        o = parse_order(raw or {}, None)
+        ok += bool(o["start"] and o["total"] is not None)
+        opt += any(not l["formule"] for l in o["lignes"])
+        paid += paiement(o) in ("paye", "acompte")
+    print(f"Essai Qweekle : {ok}/{min(len(ids), 15)} commandes lisibles (date + total), "
+          f"{opt} avec options, {paid} avec un paiement")
+    if ids and not ok:
+        sys.exit(1)
+
+
 def main():
+    if "--essai" in sys.argv:
+        return essai()
     if not SB_URL or not SB_KEY:
         print("Commandes Qweekle : secrets Supabase absents, ignoré")
         return
@@ -184,11 +218,18 @@ def main():
     q = Qweekle()
     try:
         q.login()
-        urls = q.bookings(d0, d1)
+        books = q.bookings(d0, d1)
+        ids = list(dict.fromkeys(b["order_id"] for b in books if b.get("order_id")))
+        first = {}
+        for b in books:
+            first.setdefault(b.get("order_id"), b)
         orders, seen = [], set()
-        for u in urls:
-            o = parse_panel(q.get(u)[1])
+        for oid in ids:
+            raw = q.order(oid)
             time.sleep(0.15)
+            if not raw:
+                continue
+            o = parse_order(raw, first.get(oid))
             if not o["start"] or o["annule"] or (o["commande"] and o["commande"] in seen):
                 continue
             seen.add(o["commande"])
@@ -196,8 +237,8 @@ def main():
     except Exception as e:
         state(False, f"lecture Qweekle impossible : {e}")
         return
-    if urls and not orders:
-        state(False, f"{len(urls)} fiches lues mais aucune commande reconnue (format Qweekle modifié ?)")
+    if ids and not orders:
+        state(False, f"{len(ids)} commandes lues mais aucune reconnue (format Qweekle modifié ?)")
         return
 
     db = sb(f"anniversaires?date=gte.{d0}&date=lte.{d1}&statut=neq.annule"

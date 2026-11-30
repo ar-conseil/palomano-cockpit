@@ -2,10 +2,13 @@
 """
 Ventes de caisse du jour par catégorie, sous-catégorie et produit → table Supabase ventes_jour (schema_v28.sql).
 
-Source : back-office Qweekle, page « Statistiques (h.t.) » (compte dédié, comme sync_commandes.py) :
-  GET /reporting/sales/{categories|subcategories|products}?venture_id=…&filters[start_at]=JJ/MM/AAAA&filters[end_at]=…
-  → tableau « Catégories | Nbr | Visiteurs | Nbr Ventes | Montant » (montants HT). Les acomptes et les
-  bons cadeaux y sont des catégories à part (montants négatifs) : on les garde, l'espace équipe les écarte.
+Source : back-office Qweekle (palomano.qweekle.app), page Ventes > Statistiques (compte dédié, comme
+sync_commandes.py). Depuis la nouvelle plateforme (fin novembre 2026), la page est construite à partir de
+données JSON qu'on lit directement :
+  GET /api/reports/{categories|subcategories|products}?date_start=AAAA-MM-JJ&date_end=…&without_deposit_products=false
+  → data : [{category_label | subcategory_label | product_label, qty, visitor_count, sale_count, amount}]
+  (montants HT en euros). Les acomptes y sont une catégorie à part (montant négatif) : on la garde,
+  l'espace équipe l'écarte, comme avant.
 
 Sert à : pré-remplir la saisie du jour, répartir snacking / boutique dans « En direct », et compléter
 « Mes chiffres » pour les jours pas encore saisis. On relit aujourd'hui et les 2 jours précédents à chaque
@@ -14,9 +17,8 @@ passage ; au premier passage, les 20 derniers jours.
 Variables : QWEEKLE_EMAIL, QWEEKLE_PASSWORD, SUPABASE_URL, SUPABASE_SERVICE_KEY.
 """
 import datetime as dt
-import html
 import re
-import urllib.parse
+import sys
 from zoneinfo import ZoneInfo
 
 from sync_commandes import Qweekle, SB_KEY, SB_URL, USER, sb
@@ -32,67 +34,45 @@ def state(ok, msg):
     print("Ventes Qweekle : " + msg)
 
 
-def cell(s):
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+LABEL = {"categories": "category_label", "subcategories": "subcategory_label", "products": "product_label"}
 
 
-def number(s):
-    s = re.sub(r"[^\d,.\-]", "", s or "")
-    if not s or s in "-.,":
+def rows(payload, level):
+    """Réponse JSON d'un rapport → [{label, nbr, visiteurs, ventes, ht}] (None si format inattendu)."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
         return None
-    if "," in s and "." in s:          # 3,853.47
-        s = s.replace(",", "")
-    elif "," in s:                      # 3853,47
-        s = s.replace(",", ".")
-    try:
-        return float(s)
-    except ValueError:
-        return None
-
-
-def table(page, want=""):
-    """Lignes du premier tableau : [{label, nbr, visiteurs, ventes, ht}] d'après les titres de colonnes.
-    Les tableaux par sous-catégorie et par produit ont une colonne « Catégories » en plus, fusionnée sur
-    plusieurs lignes : les lignes suivantes ont donc moins de cellules. On repère chaque colonne depuis la droite."""
-    m = re.search(r"<table\b.*?</table>", page, re.S | re.I)
-    if not m:
-        return None, []
-    t = m.group(0)
-    thead = re.search(r"<thead\b.*?</thead>", t, re.S | re.I)
-    head = [cell(h).lower() for h in re.findall(r"<th\b[^>]*>(.*?)</th>", thead.group(0) if thead else t, re.S | re.I)]
-    n = len(head)
-    def col(*names):
-        for i, h in enumerate(head):
-            if any(h == x or h.startswith(x) for x in names):
-                return i
-    c_ven = col("nbr ventes", "nb ventes")
-    c_nbr = next((i for i, h in enumerate(head) if (h.startswith("nbr") or h.startswith("qt") or h.startswith("quantit")) and i != c_ven), None)
-    c_vis, c_ht = col("visiteurs"), col("montant", "total")
-    firstnum = min([i for i in (c_nbr, c_vis, c_ven, c_ht) if i is not None] or [1])
-    c_lab = next((i for i, h in enumerate(head) if want and h.startswith(want)), None)
-    if c_lab is None:
-        c_lab = max(firstnum - 1, 0)                 # dernière colonne de texte avant les nombres
-    body = re.search(r"<tbody\b.*?</tbody>", t, re.S | re.I)
     out = []
-    for tr in re.findall(r"<tr\b.*?</tr>", body.group(0) if body else t, re.S | re.I):
-        tds = [cell(x) for x in re.findall(r"<td\b[^>]*>(.*?)</td>", tr, re.S | re.I)]
-        if len(tds) < 2:
-            continue
-        shift = len(tds) - n if n else 0             # cellules fusionnées absentes en début de ligne
-        def get(i, num=True):
-            j = i + shift if i is not None else None
-            if j is None or j < 0 or j >= len(tds):
-                return None
-            return number(tds[j]) if num else tds[j]
-        label = get(c_lab, False)
+    for r in data:
+        label = str(r.get(LABEL[level]) or "").strip()
         if not label:
             continue
-        ht = get(c_ht) if c_ht is not None else number(tds[-1])
-        out.append({"label": label[:200], "nbr": get(c_nbr), "visiteurs": get(c_vis), "ventes": get(c_ven), "ht": ht})
-    return out, head
+        num = lambda k: float(r[k]) if isinstance(r.get(k), (int, float)) else None
+        out.append({"label": label[:200], "nbr": num("qty"), "visiteurs": num("visitor_count"),
+                    "ventes": num("sale_count"), "ht": num("amount")})
+    return out
+
+
+def essai():
+    """--essai : connexion et lecture seules, rien n'est écrit, aucun montant affiché (journaux publics)."""
+    q = Qweekle()
+    q.login()
+    today = dt.datetime.now(ZoneInfo("Europe/Paris")).date()
+    for i in range(3):
+        day = today - dt.timedelta(days=i)
+        n = {}
+        for niveau, level in LEVELS:
+            r = rows(q.api(f"/api/reports/{level}", [("date_start", f"{day:%Y-%m-%d}"), ("date_end", f"{day:%Y-%m-%d}"),
+                                                    ("without_deposit_products", "false")]), level)
+            if r is None:
+                raise SystemExit(f"Essai ventes : rapport {level} illisible")
+            n[niveau] = len(r)
+        print(f"Essai ventes {day} : {n['cat']} catégories, {n['sub']} sous-catégories, {n['prod']} produits")
 
 
 def main():
+    if "--essai" in sys.argv:
+        return essai()
     if not SB_URL or not SB_KEY or not USER:
         print("Ventes Qweekle : secrets absents, ignoré")
         return
@@ -102,23 +82,11 @@ def main():
     q = Qweekle()
     try:
         q.login()
-        q.op.addheaders.append(("X-Requested-With", "XMLHttpRequest"))
-        _, page = q.get("/reporting")
-        tok = re.search(r'name="_token"[^>]*value="([^"]+)"', page)
-        ven = re.search(r'name="ventures\[\]"[^>]*value="([^"]+)"', page) or re.search(r'value="(V[A-Za-z0-9]{10,})"', page)
-        if not tok or not ven:
-            return state(False, "page Statistiques illisible (jeton ou établissement introuvable)")
-        tok, ven = html.unescape(tok.group(1)), html.unescape(ven.group(1))
 
         def read(day, level):
-            d = f"{day:%d/%m/%Y}"
-            qs = urllib.parse.urlencode([("venture_id", ven), ("filters[_token]", tok), ("filters[ventures][]", ven),
-                                         ("filters[quick]", "day"), ("filters[start_at]", d), ("filters[end_at]", d),
-                                         ("filters[compare_range]", ""), ("filters[c_start_at]", ""), ("filters[c_end_at]", "")])
-            url, txt = q.get(f"/reporting/sales/{level}?{qs}")
-            if url.rstrip("/").endswith("/login"):
-                raise PermissionError("session Qweekle perdue")
-            return table(txt, {"categories": "cat", "subcategories": "sous", "products": "produit"}[level])
+            d = f"{day:%Y-%m-%d}"
+            r = q.api(f"/api/reports/{level}", [("date_start", d), ("date_end", d), ("without_deposit_products", "false")])
+            return rows(r, level), [LABEL[level], "qty", "visitor_count", "sale_count", "amount"]
 
         today = dt.datetime.now(ZoneInfo("Europe/Paris")).date()
         have = {r["date"] for r in sb("ventes_jour?niveau=eq.cat&select=date", prefer="") or []}
@@ -126,9 +94,9 @@ def main():
         sig = lambda rows: sorted((r["label"], r["ht"]) for r in rows or [])
         ref, _ = read(today, "categories")
         if ref is None:
-            return state(False, "tableau des ventes introuvable dans la page Statistiques (format Qweekle modifié ?)")
+            return state(False, "rapport des ventes illisible (format Qweekle modifié ?)")
         now = dt.datetime.now(dt.timezone.utc).isoformat()
-        done, same, heads = 0, 0, {}
+        done, same = 0, 0
         for i in range(n):
             day = today - dt.timedelta(days=i)
             cats = ref if i == 0 else read(day, "categories")[0]
@@ -137,8 +105,7 @@ def main():
                 continue
             rows = [dict(r, date=day.isoformat(), niveau="cat", synced_at=now) for r in cats or []]
             for niveau, level in LEVELS[1:]:
-                sub, head = read(day, level)
-                heads[niveau] = head
+                sub, _ = read(day, level)
                 rows += [dict(r, date=day.isoformat(), niveau=niveau, synced_at=now) for r in sub or []]
             seen, uniq = set(), []
             for r in rows:
@@ -153,8 +120,7 @@ def main():
             done += 1
         ca = sum(r["ht"] or 0 for r in ref if not re.search(r"acompte|cadeau", r["label"], re.I))
         state(True, f"aujourd'hui {len(ref)} catégories · {ca:.2f} € HT hors acomptes et bons cadeaux · {done} jour(s) lus"
-                    + (f" · {same} jour(s) passé(s) ignoré(s) (date non prise en compte par Qweekle)" if same else "")
-                    + "".join(f" · colonnes {k} : {' / '.join(v)}" for k, v in heads.items()))
+                    + (f" · {same} jour(s) passé(s) ignoré(s) (date non prise en compte par Qweekle)" if same else ""))
     except PermissionError as e:
         state(False, f"lecture Qweekle impossible : {e}")
     except Exception as e:
