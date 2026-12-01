@@ -459,10 +459,10 @@ def remplacer_provision(ecr, compte, four, mois):
             ecr.remove(e)
 
 
-def provisions():
+def provisions(cibles=None):
     cur = today().isoformat()[:7]
-    cibles = [mois_moins(cur, 1), cur]
-    ecr = ecritures(mois_moins(cur, 6) + "-01")
+    cibles = cibles or [mois_moins(cur, 1), cur]
+    ecr = ecritures(mois_moins(min(cibles), 6) + "-01")
     reel = [e for e in ecr if not (e.get("commentaire") or "").startswith(PROV_TAG) and e["sens"] == "D" and str(e["compte"]).startswith("6")
             and not str(e["compte"]).startswith(("607", "6216", "6217", "66", "67", "68", "69"))]
     prov = [e for e in ecr if (e.get("commentaire") or "").startswith(PROV_TAG)]
