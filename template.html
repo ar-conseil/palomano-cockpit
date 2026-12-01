@@ -1903,7 +1903,7 @@ function cptBq(v){
       </tbody></table></div></div>`;
   $("cptBqF").onchange=e=>cptImportBank([...e.target.files]);
   v.querySelectorAll("[data-mk]").forEach(btn=>btn.onclick=()=>{const x=all.find(y=>y.b.cle===btn.dataset.mk),r=x.rule||{},t=-x.b.montant,rt=r.taux??.2;
-    const isPay=/SALAIRE|URSSAF|ALPRO/i.test(x.b.libelle),dt=isPay&&+x.b.date.slice(8)<=20?cptEnd(new Date(Date.UTC(+x.b.date.slice(0,4),+x.b.date.slice(5,7)-2,1)).toISOString().slice(0,7)):x.b.date;
+    const isPay=/SALAIRE|URSSAF|ALPRO/i.test(x.b.libelle),dt=isPay&&+x.b.date.slice(8)<=25?cptEnd(new Date(Date.UTC(+x.b.date.slice(0,4),+x.b.date.slice(5,7)-2,1)).toISOString().slice(0,7)):x.b.date;
     cptEdit({date:dt,sens:"D",compte:r.compte||"",fournisseur:r.fournisseur||"",libelle:r.libelle||"",taux:rt,ht:cptRnd(t/(1+rt)),tva:cptRnd(t-t/(1+rt)),statut:rt>0&&!/FACT SGT/.test(x.b.libelle)?"a_verifier":"ok",
       commentaire:`${x.b.compte==="cb"?"Carte":"Relevé CIC"} ${cptD(x.b.date)} : ${x.b.libelle.slice(0,80)} (${cptE(t)} TTC)${rt>0?" - TVA à confirmer avec la facture":""}`,source:x.b.compte==="cb"?"carte":"banque",banque_cle:x.b.cle})});
   const setIg=async(cle,ig)=>{const{error}=await CPT.sb.from("compta_banque").update({ignore:ig,note:ig?"Ignorée":""}).eq("cle",cle);if(error)return cptFail(error);const b=CPT.B.find(y=>y.cle===cle);b.ignore=ig;b.note=ig?"Ignorée":"";cptRender()};

@@ -184,7 +184,7 @@ def caisse_rows(url, key):
     """Ventes de caisse par catégorie (table ventes_jour, lue dans Qweekle) → lignes au format du journal,
     pour compléter les jours pas encore saisis. {date: [date, parc, anniv, scol, grp, snack, bout, event, total, entrées]}"""
     from read_ventes import famille
-    req = urllib.request.Request(url.rstrip("/") + "/rest/v1/ventes_jour?niveau=eq.cat&select=date,label,nbr,ht&limit=5000",
+    req = urllib.request.Request(url.rstrip("/") + "/rest/v1/ventes_jour?niveau=eq.cat&select=date,label,nbr,visiteurs,ht&limit=5000",
                                  headers={"apikey": key, "Authorization": f"Bearer {key}"})
     out = {}
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -199,7 +199,7 @@ def caisse_rows(url, key):
             row[i] += x["ht"] or 0
             row[8] += x["ht"] or 0
             if i == 1:
-                row[9] += x["nbr"] or 0
+                row[9] += x["visiteurs"] if x.get("visiteurs") is not None else (x["nbr"] or 0)   # visiteurs, pas billets vendus
     return out
 
 

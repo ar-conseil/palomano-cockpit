@@ -313,6 +313,22 @@ def main():
                 and not (e.get("commentaire") or "").startswith("Provision Rodolph")
                 and abs(dt.date.fromisoformat(e["date"]) - d0).days <= 20
                 and (abs(float(e["ht"]) + float(e["tva"] or 0) - ttc) < 0.03 or abs(float(e["ht"]) - x["total_ht"]) < 0.03)]
+        if not cand:
+            # facture déjà saisie sur plusieurs lignes (TVA mixte, loyer + charges…) : on compare au total des lignes
+            # d'un même fournisseur à une même date
+            lots = {}
+            for e in ecr:
+                if (e["sens"] == "D" and not e.get("piece_id") and e["source"] != "ca" and meme_personne(e["fournisseur"] or "", four)
+                        and not (e.get("commentaire") or "").startswith("Provision Rodolph")
+                        and abs(dt.date.fromisoformat(e["date"]) - d0).days <= 20):
+                    lots.setdefault(e["date"], []).append(e)
+            for jour, v in lots.items():
+                if len(v) > 1 and abs(sum(float(e["ht"]) + float(e["tva"] or 0) for e in v) - ttc) < 0.05:
+                    for e in v:
+                        sb(f"compta_ecritures?id=eq.{e['id']}", {"piece_id": piece["id"], **({"statut": "ok"} if e.get("statut") == "provisoire" else {})}, "PATCH")
+                        e["piece_id"] = piece["id"]
+                    C["lien"] += 1
+                    return True
         if cand:
             e = min(cand, key=lambda e: abs(dt.date.fromisoformat(e["date"]) - d0).days)
             sb(f"compta_ecritures?id=eq.{e['id']}", {"piece_id": piece["id"], **({"statut": "ok"} if e.get("statut") == "provisoire" else {})}, "PATCH")
@@ -321,8 +337,11 @@ def main():
             return True
         compte = x["compte"] if x["compte"] in comptes else "606410"
         # une provision de Rodolph pour ce fournisseur et ce mois laisse place à la vraie facture
-        for e in [e for e in ecr if e.get("statut") == "provisoire" and (e.get("commentaire") or "").startswith("Provision Rodolph")
-                  and str(e["compte"]) == compte and e["date"][:7] == d0.isoformat()[:7] and meme_personne(e["fournisseur"] or "", four)]:
+        # (une facture regroupe parfois plusieurs comptes : redevance, DSI, décors du franchiseur, loyer + charges…) ;
+        # même chose pour une ligne du grand livre saisie d'avance au statut « provisoire », sans pièce
+        for e in [e for e in ecr if e.get("statut") == "provisoire" and not e.get("piece_id")
+                  and ((e.get("commentaire") or "").startswith("Provision Rodolph") or e.get("source") == "grand_livre")
+                  and e["date"][:7] == d0.isoformat()[:7] and meme_personne(e["fournisseur"] or "", four)]:
             sb(f"compta_ecritures?id=eq.{e['id']}", method="DELETE")
             ecr.remove(e)
         coherent = abs(round(sum(l["ht"] + l["tva"] for l in x["lignes"]), 2) - ttc) < 0.05
