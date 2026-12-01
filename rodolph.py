@@ -23,6 +23,7 @@ import datetime as dt
 import json
 import os
 import re
+import unicodedata
 import statistics
 import sys
 import urllib.error
@@ -135,7 +136,9 @@ def reprise_grand_livre(wbv, nom):
     if plan:
         af.sb("compta_plan?on_conflict=compte", plan, "POST", "resolution=merge-duplicates,return=minimal")
     annees = sorted({r["date"][:4] for r in rows})
-    fin = max(r["date"] for r in rows)
+    # fin = dernière écriture réelle : des mensualités saisies d'avance (décors jusqu'au 31/12…) ne doivent pas
+    # effacer les factures, lignes bancaires et provisions que Rodolph a passées après la date du dépôt
+    fin = min(max(r["date"] for r in rows), today().isoformat())
     old = [e for e in ecritures(annees[0] + "-01-01") if e["date"][:4] in annees]
     # le grand livre fait foi jusqu'à sa dernière date : il remplace les écritures reprises, le CA,
     # et ce que Rodolph avait passé lui-même sur la même période (les saisies faites à la main sont gardées)
@@ -265,7 +268,7 @@ def banque():
                 continue
             ecart = min(abs(float(e["ht"]) + float(e["tva"] or 0) - t), abs(float(e["ht"]) - t))
             dd = (d - dt.date.fromisoformat(e["date"])).days
-            if ecart > .05 or dd < -20 or dd > 75:
+            if ecart > .05 or dd < -35 or dd > 75:
                 continue
             nom = any(len(w) >= 4 and w in U for w in re.split(r"[^A-ZÀ-Ü0-9]+", str(e["fournisseur"]).upper()))
             if ecart > .005 and not nom:
@@ -273,11 +276,13 @@ def banque():
             sc = abs(dd) - (100 if nom else 0)
             if sc < bd:
                 best, bd = e, sc
+        if not best:
+            best = facture_multiligne(ecr, used, t, d, U)
         if best:
             af.sb(f"compta_banque?cle=eq.{urllib.parse.quote(b['cle'], safe='')}", {"ecriture_id": best["id"]}, "PATCH")
             if best.get("statut") == "provisoire":      # le paiement confirme l'écriture estimée
                 af.sb(f"compta_ecritures?id=eq.{best['id']}", {"statut": "ok"}, "PATCH")
-            used.add(best["id"])
+            used.update(best.get("_lot") or [best["id"]])
             n_match += 1
             continue
         r = regle(b["libelle"])
@@ -306,7 +311,15 @@ def banque():
         # salaire ou cotisation déjà passé pour ce mois (bulletin, avis du cabinet) avec un autre montant : pas de doublon
         deja = [e for e in ecr if str(e["compte"]) == r["compte"] and e["date"][:7] == date[:7] and not (e.get("commentaire") or "").startswith(PROV_TAG)
                 and (e["fournisseur"] or "").split(" ")[0].lower() == r["fournisseur"].split(" ")[0].lower()]
-        if r["compte"] in MOIS_PRECEDENT and deja and deja[0]["id"] not in used:
+        if r["compte"] not in MOIS_PRECEDENT:
+            # facture du même fournisseur déjà passée ce mois-ci ou le mois d'avant (grand livre, facture e-mail),
+            # pas encore rattachée à un paiement : le prélèvement la règle, ce n'est pas une nouvelle charge
+            mois_ok = {date[:7], mois_moins(date[:7], 1)}
+            deja = [e for e in ecr if str(e["compte"]) == r["compte"] and e["date"][:7] in mois_ok and e["sens"] == "D"
+                    and e.get("source") != "banque" and not (e.get("commentaire") or "").startswith(PROV_TAG)
+                    and nom1(e["fournisseur"]) == nom1(r["fournisseur"]) and e["id"] not in used]
+            deja.sort(key=lambda e: abs(float(e["ht"]) + float(e["tva"] or 0) - t))
+        if deja and deja[0]["id"] not in used:
             af.sb(f"compta_banque?cle=eq.{urllib.parse.quote(b['cle'], safe='')}", {"ecriture_id": deja[0]["id"],
                   "note": f"écart {t - float(deja[0]['ht']):+.2f} € avec l'écriture"}, "PATCH")
             used.add(deja[0]["id"])
@@ -376,8 +389,31 @@ def controle_carte():
 # ───────────── 4. Provisions des charges récurrentes ─────────────
 def nom1(f):
     """Premier mot du fournisseur : « Camille » et « Camille Pille », « NHOOD » et « NHOOD Services » vont ensemble."""
-    w = re.split(r"[\s\-]+", (f or "").strip().lower())
+    f = unicodedata.normalize("NFKD", (f or "").strip().lower()).encode("ascii", "ignore").decode()
+    w = re.split(r"[\s\-]+", f)
     return w[0] if w else ""
+
+
+def facture_multiligne(ecr, used, t, d, U):
+    """Paiement d'une facture saisie sur plusieurs lignes (TVA mixte Metro, loyer + charges Nhood…) : on compare le
+    paiement au total des lignes d'un même fournisseur à la même date. Renvoie la première ligne, avec « _lot »."""
+    lots = {}
+    for e in ecr:
+        if e["id"] in used or e["sens"] != "D" or e.get("source") in ("ca", "banque") or (e.get("commentaire") or "").startswith(PROV_TAG):
+            continue
+        dd = (d - dt.date.fromisoformat(e["date"])).days
+        if -35 <= dd <= 75:
+            lots.setdefault((nom1(e["fournisseur"]), e["date"]), []).append(e)
+    best, bd = None, 1e9
+    for (n, jour), v in lots.items():
+        if len(v) < 2 or len(n) < 3 or abs(sum(float(e["ht"]) + float(e["tva"] or 0) for e in v) - t) > .05:
+            continue
+        if n.upper() not in unicodedata.normalize("NFKD", U).encode("ascii", "ignore").decode():
+            continue
+        dd = abs((d - dt.date.fromisoformat(jour)).days)
+        if dd < bd:
+            best, bd = v, dd
+    return {**best[0], "_lot": [e["id"] for e in best]} if best else None
 
 
 def remplacer_provision(ecr, compte, four, mois):
