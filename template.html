@@ -1878,7 +1878,9 @@ function cptBank(){   // classement de chaque ligne (calculé, rien n'est écrit
     else if(m<0){const t=-m,d=Date.parse(b.date);let best=null,bd=1e9;
       const U=b.libelle.toUpperCase();
       for(const e of cand){if(used.has(e.id))continue;if(Math.abs(cptTTC(e)-t)>0.05&&Math.abs(+e.ht-t)>0.05)continue;const dd=(d-Date.parse(e.date))/864e5;if(dd<-20||dd>75)continue;
-        const nom=String(e.fournisseur).toUpperCase().split(/[^A-ZÀ-Ü0-9]+/).some(w=>w.length>=4&&U.includes(w)),sc=Math.abs(dd)-(nom?100:0);if(sc<bd){bd=sc;best=e}}
+        const nom=String(e.fournisseur).toUpperCase().split(/[^A-ZÀ-Ü0-9]+/).some(w=>w.length>=4&&U.includes(w)),sc=Math.abs(dd)-(nom?100:0);
+        if(b.compte==="cb"&&Math.abs(dd)>(nom?10:3))continue;   // achat carte : payé le jour même (même règle que Rodolph)
+        if(sc<bd){bd=sc;best=e}}
       if(best){used.add(best.id);x.st="match";x.e=best}else x.rule=cptRule(b.libelle)}
     else{x.st="in";x.lab="Entrée d'argent"}
     out.push(x)}
