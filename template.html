@@ -22,6 +22,8 @@
   --good-ink:#006300; --crit-ink:#b42323;
   --div-neg:#d03b3b; --div-mid:#f0efec; --div-pos:#2a78d6;
   --brand:#2a78d6;
+  /* infobulles : toujours fond sombre + texte clair, quel que soit le thème */
+  --tip-bg:#1b2330; --tip-ink:#f4f6f9; --tip-line:rgba(255,255,255,.16);
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
@@ -168,7 +170,7 @@ tr.future td{color:var(--muted)}
 .okr .kr-val span{color:var(--muted)}
 .okr .kr .st{flex:none;margin-left:auto;background:color-mix(in srgb,var(--c) 15%,transparent);color:var(--ink)}
 .muted{color:var(--muted)}
-.tip{position:fixed;pointer-events:none;z-index:50;background:var(--ink);color:var(--page);padding:6px 9px;border-radius:7px;font-size:12px;opacity:0;transition:opacity .08s;max-width:260px}
+.tip{position:fixed;pointer-events:none;z-index:50;background:var(--tip-bg);color:var(--tip-ink);border:1px solid var(--tip-line);padding:6px 9px;border-radius:7px;font-size:12px;opacity:0;transition:opacity .08s;max-width:260px}
 footer{margin-top:36px;color:var(--muted);font-size:12px}
 .stars{display:flex;flex-direction:column;gap:6px}
 .stars .r{display:grid;grid-template-columns:34px 1fr 60px;gap:8px;align-items:center;font-size:12.5px}
@@ -221,7 +223,7 @@ footer{margin-top:36px;color:var(--muted);font-size:12px}
 #cliMap{height:560px;border-radius:12px;overflow:hidden;background:var(--surface-2);z-index:0}
 @media (max-width:640px){#cliMap{height:420px}}
 .leaflet-container{font:inherit}
-.leaflet-tooltip.cli{background:var(--ink);color:var(--page);border:0;border-radius:7px;padding:6px 9px;font-size:12px;box-shadow:none}
+.leaflet-tooltip.cli{background:var(--tip-bg);color:var(--tip-ink);border:1px solid var(--tip-line);border-radius:7px;padding:6px 9px;font-size:12px;box-shadow:none}
 .leaflet-tooltip.cli::before{display:none}
 .palo-pin{display:grid;place-items:center}
 .dist{display:flex;flex-direction:column;gap:8px}
@@ -864,7 +866,13 @@ const deltaHtml=(v,f=fmtP,note="")=>!isFinite(v)?'<span class="muted">N-1 n/d</s
 
 /* ───────────── charts infra ───────────── */
 const CH={};
-function chart(id,cfg){if(CH[id])CH[id].destroy();CH[id]=new Chart($(id),cfg);return CH[id]}
+// Infobulles lisibles dans les deux thèmes : on impose les mêmes couleurs à tous les graphiques
+function tipStyle(cfg){const o=cfg.options=cfg.options||{},p=o.plugins=o.plugins||{};
+  if(p.tooltip===false||(p.tooltip&&p.tooltip.enabled===false))return;
+  const bg=css("--tip-bg"),ink=css("--tip-ink");
+  p.tooltip=Object.assign({padding:9,cornerRadius:7,boxPadding:4},p.tooltip||{},{backgroundColor:bg,titleColor:ink,bodyColor:ink,footerColor:ink,
+    borderColor:css("--tip-line"),borderWidth:1,multiKeyBackground:bg})}
+function chart(id,cfg){if(CH[id])CH[id].destroy();tipStyle(cfg);CH[id]=new Chart($(id),cfg);return CH[id]}
 function baseOpts(extra={}){
   const ink2=css("--ink-2"),muted=css("--muted"),grid=css("--grid");
   return Object.assign({responsive:true,maintainAspectRatio:false,animation:{duration:250},
