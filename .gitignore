@@ -9,3 +9,6 @@ __pycache__/
 .ms_token/
 data.json
 tva.json
+
+# Secrets locaux : jamais dans le dépôt
+.env
