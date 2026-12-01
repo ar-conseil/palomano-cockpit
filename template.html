@@ -871,7 +871,9 @@ function tipStyle(cfg){const o=cfg.options=cfg.options||{},p=o.plugins=o.plugins
   if(p.tooltip===false||(p.tooltip&&p.tooltip.enabled===false))return;
   const bg=css("--tip-bg"),ink=css("--tip-ink");
   p.tooltip=Object.assign({padding:9,cornerRadius:7,boxPadding:4},p.tooltip||{},{backgroundColor:bg,titleColor:ink,bodyColor:ink,footerColor:ink,
-    borderColor:css("--tip-line"),borderWidth:1,multiKeyBackground:bg})}
+    borderColor:css("--tip-line"),borderWidth:1,multiKeyBackground:bg});
+  // le texte de chaque ligne aussi (sinon une couleur propre à un graphique peut reprendre le dessus)
+  p.tooltip.callbacks=Object.assign({},p.tooltip.callbacks||{},{labelTextColor:()=>ink})}
 function chart(id,cfg){if(CH[id])CH[id].destroy();tipStyle(cfg);CH[id]=new Chart($(id),cfg);return CH[id]}
 function baseOpts(extra={}){
   const ink2=css("--ink-2"),muted=css("--muted"),grid=css("--grid");
@@ -1056,7 +1058,6 @@ function renderDaily(){
       footer:i=>{const t=i.filter(x=>x.dataset.stack).reduce((s,x)=>s+x.parsed.y,0);const o=i.find(x=>!x.dataset.stack);return`Total ${fmtE(t)}${o&&o.parsed.y?` · ${fmtP(t/o.parsed.y,0)} de l'objectif`:""}`},
       // pastille de couleur pleine : Chart.js ne sait pas dessiner l'infobulle à partir d'un motif hachuré
       labelColor:c=>{const g=SEG.find(x=>x.lab===c.dataset.label),col=g?css(g.c):css("--muted");return{borderColor:col,backgroundColor:col}},
-      labelTextColor:()=>css("--page"),
       label:c=>` ${c.dataset.label} : ${fmtE(c.parsed.y)}`}}}})});
   // visiteurs
   const vis=days.map(d=>{const r=BY.get(d);return r?r[9]:0}),vo=days.map(d=>dayObjF(d,"vis"));
