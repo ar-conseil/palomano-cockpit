@@ -82,6 +82,10 @@ for e in E:
         print(f"  franchiseur {m7(e)} compte {e['compte']} : #{e['id']} passé en provisoire")
         actions.append(("patch", e["id"], {"statut": "provisoire"}))
 
+for e in E:
+    if m7(e) >= debut and "cor" in (e["libelle"] or "").lower() and not PROV(e):
+        print(f"  diag décors : #{e['id']} {m7(e)} compte {e['compte']} source {e['source']} statut {e.get('statut')} pièce {bool(e.get('piece_id'))}")
+
 # 4. loyer
 loy = [e for e in E if R.nom1(e["fournisseur"]) == "nhood" and str(e["compte"]).startswith("613") and not PROV(e) and e["sens"] == "D"]
 if loy:
