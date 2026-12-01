@@ -77,10 +77,18 @@ def read_suivi(caisse=None):
     # Journal quotidien (_DATA)
     rows = list(wb["_DATA"].iter_rows(values_only=True))
     daily = []
+    swapped = []
     for r in rows[1:]:
         d = r[0]
         if not isinstance(d, dt.datetime):
             continue
+        # Garde-fou : dans l'onglet du mois, « nb entrées » (K) et « nb anniv » (L) des anniversaires sont parfois
+        # saisis à l'envers. Un anniversaire compte toujours plusieurs enfants : si le nombre d'anniversaires
+        # dépasse le nombre d'entrées anniversaire, les deux valeurs sont inversées et on les remet dans l'ordre.
+        nb_anniv, nb_enf = int(num(r[29])), int(num(r[11]))
+        if nb_enf > 0 and nb_anniv > nb_enf:
+            nb_anniv = nb_enf
+            swapped.append(f"{d:%d/%m/%Y}")
         daily.append([
             iso(d),
             r2(num(r[6])),   # 1 parc HT
@@ -93,10 +101,13 @@ def read_suivi(caisse=None):
             r2(num(r[24])),  # 8 total HT
             int(num(r[26])),  # 9 entrées parc (tous publics)
             int(num(r[27])),  # 10 capacité
-            int(num(r[29])),  # 11 nb anniversaires
+            nb_anniv,  # 11 nb anniversaires (corrigé si inversé avec les entrées)
             int(num(r[8])),  # 12 entrées parc payantes (hors anniv/groupes)
             int(num(r[14]) + num(r[17])),  # 13 enfants scolaires + centres/groupes
         ])
+    if swapped:
+        print("::warning::Objectifs Palomano Lille : nb anniversaires et nb entrées anniversaire inversés le "
+              + ", ".join(swapped) + " (corrigé dans le dashboard, à corriger dans l'onglet du mois)")
     # journées où la caisse a vendu mais que personne n'a encore validées dans la saisie du jour
     # → affichées en « provisoire » avec les chiffres de la caisse, jusqu'à leur validation
     filled = []
