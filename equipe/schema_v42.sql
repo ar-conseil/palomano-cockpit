@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 -- PALOMANO — Espace équipe, v42 : le pré-remplissage des entrées parc prend le nombre de VISITEURS Qweekle
 --   (visitor_count) et non la quantité de billets vendus (qty), qui comptait aussi les billets
---   supplémentaires d'un même visiteur (environ +10 % en novembre 2026).
+--   supplémentaires d'un même visiteur.
 -- À exécuter après schema_v41.sql (Supabase › SQL Editor › Run). Ré-exécutable.
 -- ═══════════════════════════════════════════════════════════════════════════
 create or replace function public.caisse_jour(d date) returns json
