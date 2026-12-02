@@ -14,7 +14,7 @@ create table if not exists public.codes_acces (
   identifiant text,
   mot_de_passe text,
   note text,
-  visibilite text not null default 'responsable' check (visibilite in ('equipe', 'responsable', 'direction')),
+  visibilite text not null default 'equipe' check (visibilite in ('equipe', 'responsable', 'direction')),
   updated_at timestamptz not null default now(),
   updated_by uuid default auth.uid()
 );

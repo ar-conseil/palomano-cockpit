@@ -1634,7 +1634,7 @@ async function pvForm(r,pay){
    Liens de connexion et identifiants des sites du parc, rangés dans Supabase (table codes_acces, schema_v44).
    Chaque ligne a une visibilité (équipe, responsables, direction) contrôlée par les règles d'accès de la base ;
    seule la direction modifie. Les mots de passe restent masqués tant qu'on ne clique pas sur l'œil. */
-const CODES_POUR_TOUS=false;   // false : onglet réservé à la direction et aux responsables
+const CODES_POUR_TOUS=true;    // true : onglet visible par toute l'équipe (chaque ligne garde sa propre visibilité)
 const CODE_VIS={equipe:"Toute l'équipe",responsable:"Responsables et direction",direction:"Direction seulement"};
 const CODE_RANG={equipe:0,responsable:1,direction:2};
 const lienSur=u=>{u=String(u||"").trim();if(!u)return"";if(!/^https?:\/\//i.test(u))u="https://"+u;try{const x=new URL(u);return/^https?:$/.test(x.protocol)?x.href:""}catch(e){return""}};
@@ -1674,7 +1674,7 @@ VIEWS.codes=async m=>{
   };
 };
 async function codeForm(r){
-  const v=r||{visibilite:"responsable"};
+  const v=r||{visibilite:"equipe"};
   const F=(n,l,t="text",x="")=>`<label class="f ${x}">${l}<input name="${n}" type="${t}" value="${esc(v[n]??"")}" autocomplete="off"></label>`;
   const res=await modal(r?r.service:"Nouveau code",`<div class="fgrid">
     ${F("service","Site ou service")}${F("categorie","Rubrique (ex. Achats, Fournisseurs)")}
