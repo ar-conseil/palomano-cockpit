@@ -136,10 +136,11 @@ def kind_of(activite):
 def statut(state, origin, groupe):
     if state == "proposal":
         return "devis" if groupe and origin == "quote_order" else "option"
-    return "confirme"   # accepted, partially_paid, sold
+    return "confirme"   # accepted, partially_paid / partially_sold, sold
 
 
-PAIEMENT = {"sold": "paye", "partially_paid": "acompte", "accepted": "non_paye", "proposal": "option"}
+PAIEMENT = {"sold": "paye", "partially_paid": "acompte", "accepted": "non_paye", "proposal": "option",
+            "partially_sold": "acompte", "unsold": "non_paye"}   # vocabulaire de la nouvelle plateforme (30/11/2026)
 
 
 def clean_note(v):
@@ -386,7 +387,8 @@ def main():
     created = updated = cancelled = merged = 0
     for table, own in (("anniversaires", own_anniv), ("groupes", OWN_GROUPE)):
         cols = ",".join(own + (["options"] if table == "anniversaires" else []))
-        db = {r["qweekle_id"]: r for r in sb(f"{table}?qweekle_id=not.is.null&select=id,qweekle_id,webhook_at,{cols}", prefer="")}
+        extra = ",commande_sync_at" if table == "anniversaires" else ""
+        db = {r["qweekle_id"]: r for r in sb(f"{table}?qweekle_id=not.is.null&select=id,qweekle_id,webhook_at{extra},{cols}", prefer="")}
         name = "parent_nom" if table == "anniversaires" else "structure"
         live = {}                                # réservations arrivées par webhook, pas encore vues dans un export
         for k, c in db.items():
@@ -426,6 +428,8 @@ def main():
                 created += 1
                 continue
             patch = {k: rec[k] for k in own + ["options"] if k in rec and not same(cur.get(k), rec.get(k))}
+            if cur.get("commande_sync_at") and cur["commande_sync_at"] > exported:
+                patch.pop("paiement", None)      # paiement lu dans la commande (sync_commandes.py), plus récent que l'export
             if cur.get("statut") == "termine":
                 patch.pop("statut", None)
             if patch:
