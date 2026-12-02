@@ -23,6 +23,7 @@ import os
 import sys
 import urllib.error
 import urllib.parse
+import time
 import urllib.request
 from pathlib import Path
 
@@ -107,11 +108,27 @@ def graph(url, tok):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}"}), timeout=60)
 
 
+def lire(url, tok, essais=3):
+    """Lit une adresse SharePoint. SharePoint répond parfois « 503 » ou ne répond pas quelques secondes :
+    on réessaie alors deux fois (pause de 20 puis 40 s) avant de déclarer un échec."""
+    for n in range(1, essais + 1):
+        try:
+            with graph(url, tok) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or n == essais:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if n == essais:
+                raise
+        print(f"SharePoint indisponible un instant, nouvel essai dans {20 * n} s…")
+        time.sleep(20 * n)
+
+
 def latest_ventes(tok):
     url = (f"https://graph.microsoft.com/v1.0/drives/{DRIVE_ID}/root:/{urllib.parse.quote(FOLDER)}:/children"
            "?$select=name,lastModifiedDateTime&$top=200")
-    with graph(url, tok) as r:
-        items = json.load(r)["value"]
+    items = json.loads(lire(url, tok))["value"]
     exports = [i for i in items if i["name"].startswith(VENTES_PREFIX) and i["name"].endswith(".xlsx")]
     return max(exports, key=lambda i: i["lastModifiedDateTime"])["name"] if exports else None
 
@@ -124,10 +141,8 @@ def main():
     for name in FILES + ([ventes] if ventes else []):
         item = f"https://graph.microsoft.com/v1.0/drives/{DRIVE_ID}/root:/{urllib.parse.quote(f'{FOLDER}/{name}')}"
         try:
-            with graph(item + ":/content", tok) as r:
-                data = r.read()
-            with graph(item, tok) as r:
-                modified = json.load(r)["lastModifiedDateTime"]
+            data = lire(item + ":/content", tok)
+            modified = json.loads(lire(item, tok))["lastModifiedDateTime"]
         except urllib.error.HTTPError as e:
             sys.exit(f"Échec du téléchargement de « {name} » : HTTP {e.code} {e.read()[:200]!r}")
         (DEST / name).write_bytes(data)

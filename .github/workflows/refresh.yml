@@ -184,7 +184,16 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python publish_kpis.py || echo "::warning::Indicateurs équipe non publiés"
 
-      - uses: actions/configure-pages@v5
+      # Même chose pour la préparation de la publication (« Get Pages site failed … Connect Timeout ») :
+      # un raté passager du réseau de GitHub, on réessaie une fois après une pause.
+      - id: pages1
+        uses: actions/configure-pages@v5
+        continue-on-error: true
+      - name: Pause avant le second essai de préparation
+        if: steps.pages1.outcome == 'failure'
+        run: sleep 30
+      - if: steps.pages1.outcome == 'failure'
+        uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
