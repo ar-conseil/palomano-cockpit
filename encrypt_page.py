@@ -32,6 +32,8 @@ SHELL = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Palomano Cockpit</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/icones/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/icones/apple-touch-icon.png">
 <style>
 :root{color-scheme:light;--bg:#f6f5f1;--card:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--ring:rgba(11,11,11,.12);--accent:#2a78d6;--bad:#b42323}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d0d0d;--card:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--ring:rgba(255,255,255,.12);--accent:#3987e5;--bad:#e66767}}
