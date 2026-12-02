@@ -626,6 +626,15 @@ em.up{color:#4f8a2c}em.down{color:var(--bad)}
 .legend-c span{display:inline-flex;align-items:center;gap:6px}.legend-c i{width:10px;height:10px;border-radius:3px}
 @media (max-width:700px){.crow{grid-template-columns:62px minmax(0,1fr) 74px;gap:10px;padding:8px 6px}.ct b{font-size:17px}.cn b{font-size:19px}}
 /* ── Privatisations ── */
+.code-card{background:var(--card);border-radius:20px;box-shadow:var(--shadow);padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.code-card h4{margin:0;font-size:16px;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.code-card h4 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.code-row{display:flex;align-items:center;gap:6px;background:var(--bg);border-radius:12px;padding:6px 6px 6px 12px;font-size:14px;min-width:0}
+.code-row small{color:var(--muted);font-size:12px;width:78px;flex:none}
+.code-row code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,monospace;font-size:13.5px}
+.code-row .btn{padding:5px 8px;border-radius:9px;box-shadow:none;background:transparent}
+.code-row .btn:hover{background:var(--card)}
+.code-note{font-size:13px;color:var(--ink-2)}
 .pv-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;align-items:start;background:var(--card);border-radius:22px;box-shadow:var(--shadow);padding:16px 18px;margin-top:12px;cursor:pointer;transition:transform .12s;position:relative;overflow:hidden}
 .pv-card:hover{transform:translateY(-2px)}
 .pv-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--pc,var(--bleu-f))}
@@ -924,6 +933,9 @@ const ICONS={
   dl:'<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 17.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-1.5"/>',
   palette:'<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.8 0-1 .8-1.7 1.9-1.7h2.1a3.8 3.8 0 0 0 3.8-3.8C20.5 6.6 16.7 3.5 12 3.5z"/><circle cx="7.8" cy="11" r="1.1"/><circle cx="10.5" cy="7.4" r="1.1"/><circle cx="15" cy="7.6" r="1.1"/>',
   file:'<path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5A1.5 1.5 0 0 1 7.5 3.5z"/><path d="M14 3.5V8h4M9 13h6M9 16.5h4"/>',
+  key:'<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14 9l2 2"/>',
+  eye:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  link:'<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
   wrench:'<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3z"/><path d="M14.5 6.5 17 4l3 3-2.5 2.5"/>',
 };
 const ic=(n,cls="")=>`<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]||""}</svg>`;
@@ -964,7 +976,7 @@ const NAV=[
   {h:"Réservations"},
   {t:"anniv",l:"Anniversaires",i:"cake"},{t:"annivplan",l:"Planning anniversaires",i:"cal"},{t:"centres",l:"Centres de loisirs",i:"tent"},{t:"ecoles",l:"Écoles",i:"school"},{t:"privat",l:"Privatisations",i:"star"},
   {h:"Équipe"},
-  {t:"demandes",l:"Demandes",i:"inbox",b:"bDem"},{t:"factu",l:"Facturation",i:"euro",b:"bFac",mgr:true},{t:"heures",l:"Heures",i:"clock",mgr:true},{t:"saisie",l:"Saisie du jour",i:"euro",saisie:true,b:"bSaisie"},{t:"reglages",l:"Réglages",i:"gear",b:"bReg",mgr:true},
+  {t:"demandes",l:"Demandes",i:"inbox",b:"bDem"},{t:"factu",l:"Facturation",i:"euro",b:"bFac",mgr:true},{t:"heures",l:"Heures",i:"clock",mgr:true},{t:"saisie",l:"Saisie du jour",i:"euro",saisie:true,b:"bSaisie"},{t:"codes",l:"Codes et accès",i:"key",codes:true},{t:"reglages",l:"Réglages",i:"gear",b:"bReg",mgr:true},
   {h:"Objectifs"},
   {t:"objectifs",l:"Objectifs",i:"target"},{t:"colorhisto",l:"Colorhisto",i:"palette",ch:true},{t:"chiffres",l:"Mes chiffres",i:"chart",mgr:true},
 ];
@@ -990,7 +1002,7 @@ const evoC=x=>evo(x.curc!=null?x.curc:x.cur,x.prev);
 const evo=(c,p)=>p>0?`<em class="${c>=p?"up":"down"}">${c>=p?"▲ +":"▼ −"}${Math.abs((c/p-1)*100).toLocaleString("fr-FR",{maximumFractionDigits:0})} %</em>`:"";
 function navGroups(items){const out=[];let g=null;items.forEach(n=>{if(n.h){g={h:n.h,items:[]};out.push(g)}else if(g)g.items.push(n)});return out.filter(x=>x.items.length)}
 function renderNav(){
-  const items=NAV.filter(n=>(!n.mgr||isManager())&&(!n.dir||isDirection())&&(!n.ch||chRole())&&(!n.saisie||isManager()||S.canSaisie));
+  const items=NAV.filter(n=>(!n.mgr||isManager())&&(!n.dir||isDirection())&&(!n.ch||chRole())&&(!n.saisie||isManager()||S.canSaisie)&&(!n.codes||CODES_POUR_TOUS||isManager()));
   const groups=navGroups(items),cur=groups.find(g=>g.items.some(n=>n.t===S.tab))||groups[0];
   const gs=g=>{const k=GROUPS[g.h]||GROUPS["Au quotidien"];return`--gc:var(${k.c});--gf:${k.f}`};
   $("gTabs").innerHTML=groups.map(g=>{const k=GROUPS[g.h]||GROUPS["Au quotidien"],n=g.items.filter(x=>x.t!=="reglages").reduce((s,x)=>s+(BADGES[x.b]||0),0);
@@ -1617,6 +1629,68 @@ async function pvForm(r,pay){
   toast(r?"Privatisation enregistrée":"Privatisation créée ✨");render();
 }
 
+
+/* ═════════ CODES ET ACCÈS ═════════
+   Liens de connexion et identifiants des sites du parc, rangés dans Supabase (table codes_acces, schema_v44).
+   Chaque ligne a une visibilité (équipe, responsables, direction) contrôlée par les règles d'accès de la base ;
+   seule la direction modifie. Les mots de passe restent masqués tant qu'on ne clique pas sur l'œil. */
+const CODES_POUR_TOUS=false;   // false : onglet réservé à la direction et aux responsables
+const CODE_VIS={equipe:"Toute l'équipe",responsable:"Responsables et direction",direction:"Direction seulement"};
+const CODE_RANG={equipe:0,responsable:1,direction:2};
+const lienSur=u=>{u=String(u||"").trim();if(!u)return"";if(!/^https?:\/\//i.test(u))u="https://"+u;try{const x=new URL(u);return/^https?:$/.test(x.protocol)?x.href:""}catch(e){return""}};
+VIEWS.codes=async m=>{
+  const dir=isDirection()&&!S.real;
+  const{data,error}=await S.sb.from("codes_acces").select("*").order("categorie",{nullsFirst:false}).order("service");
+  if(error){m.innerHTML=topbar("Codes et accès")+`<div class="card"><div class="empty">L'onglet n'est pas encore installé : la direction doit exécuter <b>schema_v44.sql</b> dans Supabase.</div></div>`;return}
+  const rang=CODE_RANG[S.me.role==="direction"?"direction":S.me.role==="responsable"?"responsable":"equipe"];
+  const rows=(data||[]).filter(r=>(CODE_RANG[r.visibilite]??2)<=rang);   // en aperçu « voir comme », on n'affiche que ce que la personne verrait
+  const cats=[...new Set(rows.map(r=>r.categorie||"Autres"))];
+  const card=r=>{const u=lienSur(r.lien);
+    return`<div class="code-card" data-code="${r.id}" data-q="${esc((r.service+" "+(r.categorie||"")+" "+(r.note||"")).toLowerCase())}">
+      <h4><span>${esc(r.service)}</span>${dir?`<button class="btn sm" data-edit="${r.id}" title="Modifier">${ic("wrench","sm")}</button>`:""}</h4>
+      ${dir?`<div><span class="pill ${r.visibilite==="direction"?"bad":r.visibilite==="equipe"?"ok":""}"><i></i>${CODE_VIS[r.visibilite]}</span></div>`:""}
+      ${u?`<a class="btn sm" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${ic("link","sm")} Ouvrir le site</a>`:""}
+      ${r.identifiant?`<div class="code-row"><small>Identifiant</small><code>${esc(r.identifiant)}</code><button class="btn" data-copy="id" title="Copier">${ic("copy","sm")}</button></div>`:""}
+      ${r.mot_de_passe?`<div class="code-row"><small>Mot de passe</small><code data-pw>••••••••</code><button class="btn" data-show title="Afficher">${ic("eye","sm")}</button><button class="btn" data-copy="pw" title="Copier">${ic("copy","sm")}</button></div>`:""}
+      ${r.note?`<div class="code-note">${esc(r.note)}</div>`:""}
+    </div>`};
+  m.innerHTML=topbar("Codes et accès","Liens de connexion et identifiants des sites du parc. Ne les donne jamais en dehors de l'équipe.",dir?`<button class="btn pri" id="cdAdd">${ic("plus")} Ajouter</button>`:"")+
+    `<div class="card" style="margin-bottom:12px"><input class="search" id="cdQ" placeholder="Rechercher un site…" type="search"></div>`+
+    (rows.length?cats.map(c=>`<section data-cat><h3 style="margin:18px 4px 10px">${esc(c)}</h3><div class="grid g3">${rows.filter(r=>(r.categorie||"Autres")===c).map(card).join("")}</div></section>`).join(""):
+      `<div class="card"><div class="empty"><img src="assets/illu.svg" alt="">Aucun code pour l'instant.${dir?" Ajoute le premier avec le bouton « Ajouter ».":""}</div></div>`);
+  const byId=new Map(rows.map(r=>[r.id,r]));
+  $("cdQ").oninput=e=>{const q=e.target.value.trim().toLowerCase();
+    m.querySelectorAll(".code-card").forEach(x=>x.style.display=!q||x.dataset.q.includes(q)?"":"none");
+    m.querySelectorAll("section[data-cat]").forEach(s=>s.style.display=[...s.querySelectorAll(".code-card")].some(x=>x.style.display!=="none")?"":"none")};
+  m.onclick=async e=>{
+    const b=e.target.closest("button");if(!b)return;const cardEl=b.closest(".code-card"),r=cardEl&&byId.get(cardEl.dataset.code);
+    if(b.id==="cdAdd")return codeForm(null);
+    if(!r)return;
+    if(b.dataset.edit)return codeForm(r);
+    if(b.hasAttribute("data-show")){const c=cardEl.querySelector("[data-pw]"),on=c.textContent==="••••••••";c.textContent=on?r.mot_de_passe:"••••••••";
+      clearTimeout(c._h);if(on)c._h=setTimeout(()=>{c.textContent="••••••••"},20000);return}
+    if(b.dataset.copy){const v=b.dataset.copy==="pw"?r.mot_de_passe:r.identifiant;
+      try{await navigator.clipboard.writeText(v);toast(b.dataset.copy==="pw"?"Mot de passe copié":"Identifiant copié")}catch(x){toast("Copie impossible sur cet appareil")}}
+  };
+};
+async function codeForm(r){
+  const v=r||{visibilite:"responsable"};
+  const F=(n,l,t="text",x="")=>`<label class="f ${x}">${l}<input name="${n}" type="${t}" value="${esc(v[n]??"")}" autocomplete="off"></label>`;
+  const res=await modal(r?r.service:"Nouveau code",`<div class="fgrid">
+    ${F("service","Site ou service")}${F("categorie","Rubrique (ex. Achats, Fournisseurs)")}
+    ${F("lien","Lien de connexion","url","full")}
+    ${F("identifiant","Identifiant")}${F("mot_de_passe","Mot de passe")}
+    <label class="f full">Qui peut le voir<select name="visibilite">${opt(CODE_VIS,v.visibilite)}</select></label>
+    <label class="f full">Note<textarea name="note">${esc(v.note||"")}</textarea></label>
+  </div>`,{submit:r?"Enregistrer":"Ajouter",danger:r?"Supprimer":null});
+  if(!res)return;
+  if(res.action==="danger"){if(!confirm("Supprimer définitivement ce code ?"))return;const{error}=await S.sb.from("codes_acces").delete().eq("id",r.id);if(error)return fail(error);toast("Code supprimé");return render()}
+  const D=res.data,t=x=>(x||"").trim()||null;
+  const row={service:(D.service||"").trim(),categorie:t(D.categorie),lien:t(D.lien),identifiant:t(D.identifiant),mot_de_passe:t(D.mot_de_passe),note:t(D.note),visibilite:D.visibilite,updated_at:new Date().toISOString()};
+  if(!row.service)return fail("Indique le nom du site");
+  const{error}=r?await S.sb.from("codes_acces").update(row).eq("id",r.id):await S.sb.from("codes_acces").insert(row);
+  if(error)return fail(error);toast(r?"Code enregistré":"Code ajouté");render();
+}
 
 /* ═════════ AUJOURD'HUI ═════════ */
 const RESA_COL={privat:["--bleu-c","var(--bleu-f)","star"],anniv:["--rouge-c","var(--rouge-f)","cake"],centre:["--vert-c","#9aab55","tent"],ecole:["--jaune-c","#c99a2e","school"]};
