@@ -1454,7 +1454,7 @@ function paintLive(){
   const lb=$("lvBell");if(lb)lb.onclick=e=>{e.preventDefault();e.stopPropagation();openBell()};
   paintCren();
 }
-/* Réservations du jour par créneau (export Qweekle + webhooks reçus depuis) */
+/* Réservations du jour par créneau (dernier export Qweekle de novembre 2026 + webhooks reçus depuis) */
 const CR_FAM={enfant:["Enfants","var(--jaune-f)","👧"],adulte:["Adultes","var(--bleu-f)","🧑"],anniv:["Anniversaires","var(--rouge-f)","🎂"],
   centre:["Centres","#9aab55","🏕️"],ecole:["Écoles","#c99a2e","🎒"],privat:["Privatisations","#8a7fd0","✨"],autre:["Autres","var(--muted)","•"]};
 function paintCren(){
@@ -1469,7 +1469,7 @@ function paintCren(){
   box.innerHTML=`<div class="card cren">
     <div class="cren-head">
       <div><h3>${ic("cal")} Réservations par créneau</h3>
-        <p class="hint" style="margin:2px 0 0">${capital(fDay(day))}${C.export?` · export Qweekle du ${new Date(C.export).toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"})}, complété en direct`:" · en direct"}</p></div>
+        <p class="hint" style="margin:2px 0 0">${capital(fDay(day))} · en direct</p></div>
       <div class="cren-days">${chips}</div>
     </div>
     <div class="cren-sum">
@@ -2070,10 +2070,10 @@ async function resaView(m,kind){
       <div class="pl tot"><span>Total</span><span>${fEur2(x.total)}</span></div><div class="pl"><span>Acompte / déjà encaissé</span><span>${fEur2(x.encaisse)}</span></div>
       <div class="pl tot ${x.reste>0?"due":"okp"}"><span>Reste à payer</span><span>${fEur2(x.reste)}</span></div></div>`};
   const w0=monday(today),w1=addDays(w0,6),m0=today.slice(0,8)+"01";
-  const{data:qw}=await S.sb.from("sync_state").select("ok,message,synced_at").eq("key","qweekle").maybeSingle();
+  const{data:qw}=await S.sb.from("sync_state").select("synced_at").eq("key","qweekle_webhook").maybeSingle();
   const{data:qc}=isA?await S.sb.from("sync_state").select("ok,message,synced_at").eq("key","qweekle_commandes").maybeSingle():{data:null};
   const qcLine=qc&&isManager()?`<div class="sub" style="margin:-10px 0 14px;font-size:13px;color:${qc.ok?"var(--ink-2)":"var(--rouge-f)"}">${ic("cake","sm")} Commandes Qweekle (options, acomptes) lues le ${fStamp(qc.synced_at)}${qc.ok?"":" · "+esc(qc.message||"lecture en échec")}</div>`:"";
-  const qwLine=qw?`<div class="sub" style="margin:-6px 0 14px;font-size:13px;color:${qw.ok?"var(--ink-2)":"var(--rouge-f)"}">${ic("clock","sm")} Réservations Qweekle importées le ${fStamp(qw.synced_at)}${qw.ok?"":" · "+esc(qw.message||"import en échec")}</div>`:"";
+  const qwLine=qw?`<div class="sub" style="margin:-6px 0 14px;font-size:13px;color:var(--ink-2)">${ic("clock","sm")} Réservations Qweekle reçues en direct · dernière nouvelle le ${fStamp(qw.synced_at)}</div>`:"";
   const{data:stat}=isA?await S.sb.from("anniversaires").select("date,nb_enfants,statut").gte("date",m0<w0?m0:w0):await S.sb.from("groupes").select("date,nb_enfants,statut").eq("type",kind).gte("date",m0<w0?m0:w0);
   const live=(stat||[]).filter(r=>r.statut!=="annule"),wk=live.filter(r=>r.date>=w0&&r.date<=w1),mo=live.filter(r=>r.date.slice(0,7)===today.slice(0,7));
   const kids=l=>l.reduce((s,r)=>s+(r.nb_enfants||0),0);
@@ -2966,7 +2966,7 @@ VIEWS.reglages=async m=>{
       <p class="hint">Posez une tablette à l'accueil, ouvrez www.palomano-dashboard.com dessus, connectez-vous, puis cliquez sur « Activer cette tablette ». Elle affichera un code qui change toutes les 30 secondes : l'équipe pointe en le scannant, impossible de pointer depuis chez soi. Vous serez déconnecté de la tablette.</p>
       <div class="list" id="borneList"><div class="empty">Chargement…</div></div></div>
     <div class="card" style="margin-bottom:18px"><div class="card-head"><h3>${ic("cake")} Webhook Qweekle · réservations en direct</h3><button class="btn sm soft" id="whNew">${ic("plus","sm")} Créer l'adresse du webhook</button></div>
-      <p class="hint">Qweekle envoie chaque réservation créée, déplacée ou annulée (anniversaires, centres, écoles) à l'espace équipe à la seconde, sans export à déposer. L'export Qweekle reste un filet de sécurité.</p>
+      <p class="hint">Qweekle envoie chaque réservation créée, déplacée ou annulée (anniversaires, centres, écoles) à l'espace équipe à la seconde, sans export à déposer.</p>
       <div class="list" id="whState"><div class="empty">Chargement…</div></div></div>`:""}
     <div class="grid g2"><div class="card"><h3 style="margin-bottom:8px">${ic("users")} Équipe</h3><div class="list">${act.map(p=>`<div class="row ${isDirection()?"click":""}" ${isDirection()?`data-person="${p.id}"`:""} style="${p.active?"":"opacity:.5"}">${avatar(p,36)}<div class="tx"><b>${esc(p.full_name)}${p.active?"":" (désactivé)"}${p.hidden?' <span class="pill" style="font-size:11px">🔒 accès caché</span>':""}</b><small>${esc(p.email||"")}${p.poste?" · "+esc(p.poste):""}</small></div>
       <span class="pill ${p.role==="direction"?"info":""}"><i></i>${p.role?ROLE[p.role]:"—"}${p.can_validate_planning?" · valide le planning":""}</span></div>`).join("")}</div></div>

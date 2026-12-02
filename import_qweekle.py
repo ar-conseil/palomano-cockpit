@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+PLUS LANCÉ AUTOMATIQUEMENT depuis décembre 2026 : avec la nouvelle plateforme Qweekle, les réservations
+arrivent en direct par webhook et les commandes sont lues par sync_commandes.py. Script gardé pour un
+rattrapage manuel exceptionnel (python import_qweekle.py), à partir d'un export déposé dans SharePoint.
+
 Importe les réservations Qweekle (anniversaires, centres de loisirs, écoles, groupes) dans
 l'espace équipe (tables Supabase anniversaires et groupes).
 
