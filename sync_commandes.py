@@ -12,8 +12,8 @@ et la recopie dans l'espace équipe :
 
 L'export « Liste des réservations » (import_qweekle.py) n'a ni les options ni les montants : ils ne
 sont que dans la commande. On lit donc la liste des réservations « Anniversaire » actives
-(de J-14 à J+400) puis la commande de chacune. Lancé après import_qweekle.py (les anniversaires
-existent déjà) ; rattachement par date + nom du client.
+(de J-14 à J+400) puis la commande de chacune. Les anniversaires existent déjà (créés en direct par
+les webhooks Qweekle) ; rattachement par date + nom du client.
 
 Depuis fin novembre 2026, Qweekle est sur une nouvelle plateforme (palomano.qweekle.app) : les
 pages du back-office sont construites dans le navigateur à partir de données JSON (/api/...). On lit
