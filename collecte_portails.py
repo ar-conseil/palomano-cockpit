@@ -38,7 +38,9 @@ RACINE = Path(os.environ.get("RODOLPH_DOSSIER", Path.home() / "Rodolph"))
 PROFIL = RACINE / "chrome"                       # profil Chrome réservé à Rodolph
 JOURNAL = RACINE / "journal_portails.json"       # empreintes déjà vues et factures déjà envoyées
 COFFRE = "Rodolph"
-SITES = ["meta", "amazon", "metro", "google_ads"]
+# google_ads n'est pas lancé par défaut : Google refuse la connexion d'un Chrome piloté et la session de Rodolph
+# n'est pas reconnue ; la direction télécharge la facture mensuelle à la main (choix du 2026-12-04).
+SITES = ["meta", "amazon", "metro"]
 DIRECTION = "lille@palomano.com"
 
 
