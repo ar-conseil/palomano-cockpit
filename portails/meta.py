@@ -5,7 +5,8 @@ Parcours relevé sur le site lors du premier essai :
     Chrome de Rodolph, qui la garde ensuite. Si Meta redemande la connexion, Rodolph s'arrête (pas de saisie automatique) ;
   · business.facebook.com/latest/billing_hub/payment_activity?business_id=…&payment_account_id=… ouvre le compte
     publicitaire de Palomano ; sans ces deux numéros, Meta ouvre le compte personnel. Ils ne sont pas dans le code
-    (dépôt public) : ils sont lus dans l'adresse enregistrée sur la fiche « Meta » du coffre 1Password ;
+    (dépôt public) : ils sont lus dans l'adresse enregistrée sur la fiche « Meta » du coffre 1Password, avec une
+    copie locale sur le Mac pour les passages automatiques ;
   · le bouton de période (texte « … – … ») ouvre un choix dont l'option input[value=lifetime] affiche toute la période ;
   · le tableau [role=row] / [role=gridcell] : ID de transaction, date « 29 oct 2026 », montant, moyen de paiement,
     statut, n° de facture (FBADS-…), « Télécharger le PDF » ; « Voir plus » charge les transactions plus anciennes.
@@ -38,20 +39,30 @@ def _date(texte):
     return dt.date(int(m.group(3)), MOIS_FR[m.group(2).lower()], int(m.group(1)))
 
 
+CACHE = Path.home() / "Rodolph" / ".meta_adresse"   # copie locale (Mac mini, hors dépôt) de l'adresse du compte
+
+
 def _adresse():
-    """Adresse de l'Espace facturation du compte publicitaire de Palomano, à partir de la fiche 1Password."""
+    """Adresse de l'Espace facturation du compte publicitaire de Palomano, à partir de la fiche 1Password.
+    Lancé par le planificateur du Mac (launchd), « op » n'a pas accès à l'application 1Password : on reprend alors
+    la copie locale enregistrée lors du dernier passage lancé à la main."""
     try:
         r = subprocess.run(["op", "item", "get", FICHE, "--vault", "Rodolph", "--format", "json"],
-                           capture_output=True, text=True, timeout=60)
-    except FileNotFoundError:
-        raise RuntimeError("outil 1Password « op » absent du Mac (brew install 1password-cli)")
-    urls = " ".join(u.get("href", "") for u in json.loads(r.stdout or "{}").get("urls", []))
+                           capture_output=True, text=True, timeout=120)
+        urls = " ".join(u.get("href", "") for u in json.loads(r.stdout).get("urls", [])) if r.returncode == 0 else ""
+    except (FileNotFoundError, ValueError):
+        urls = ""
     urls = urls.replace("%3D", "=").replace("%26", "&").replace("%253D", "=").replace("%2526", "&")
     entreprise = re.search(r"business_id=(\d+)", urls)
     compte = re.search(r"act=(\d+)", urls)
-    if not (entreprise and compte):
-        raise Bloque("Meta : numéros d'entreprise et de compte publicitaire introuvables dans l'adresse de la fiche 1Password « Meta »")
-    return f"{URL}?business_id={entreprise.group(1)}&payment_account_id={compte.group(1)}&asset_id={compte.group(1)}"
+    if entreprise and compte:
+        adresse = f"{URL}?business_id={entreprise.group(1)}&payment_account_id={compte.group(1)}&asset_id={compte.group(1)}"
+        CACHE.write_text(adresse)
+        return adresse
+    if CACHE.exists():
+        return CACHE.read_text().strip()
+    raise Bloque("Meta : numéros d'entreprise et de compte publicitaire introuvables (fiche 1Password « Meta » illisible "
+                 "et pas de copie locale) : lancer une fois la collecte Meta à la main")
 
 
 def _cellules(ligne):
