@@ -25,9 +25,10 @@ create table if not exists public.primes_regles (
   fiche_id bigint not null references public.primes_fiches on delete cascade,
   libelle text not null default '',
   -- base de calcul : total (CA global HT), ecoles (écoles + centres), ecoles_evol (hausse écoles + centres
-  -- par rapport au même mois un an avant), event (rubrique Évènements), motcle (ventes de caisse dont le
+  -- par rapport au même mois un an avant), event (rubrique Évènements), privat (privatisations confirmées
+  -- ou terminées du mois, TTC ramené en HT), motcle (ventes de caisse dont le
   -- libellé contient un des mots-clés), manuel (montant saisi chaque mois)
-  base text not null default 'total' check (base in ('total', 'ecoles', 'ecoles_evol', 'event', 'motcle', 'manuel')),
+  base text not null default 'total' check (base in ('total', 'ecoles', 'ecoles_evol', 'event', 'privat', 'motcle', 'manuel')),
   mots_cles text,
   taux numeric not null default 0,          -- en %, ex. 2 pour 2 %
   seuil numeric,                            -- palier facultatif (€ HT)

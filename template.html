@@ -2170,9 +2170,9 @@ async function cptImportBP(file){
    Fiches, règles et versements dans Supabase (schema_v45.sql) : aucun nom ni taux dans le code.
    La prime de chaque mois est recalculée à partir du CA de la saisie du jour (DATA.daily) et des ventes de caisse
    par produit (export caisse DATA.ventes + DATA.ventesProd pour les jours suivants). */
-const PRM={loaded:false,F:[],R:[],M:{},mois:null,err:null};
+const PRM={loaded:false,F:[],R:[],M:{},P:null,mois:null,err:null};
 const PRM_BASES={total:"CA global HT",ecoles:"CA écoles + centres HT",ecoles_evol:"Hausse du CA écoles + centres vs même mois N-1",
-  event:"CA « Évènements » de la saisie du jour",motcle:"Ventes de caisse contenant des mots-clés",manuel:"Montant saisi à la main chaque mois"};
+  event:"CA « Évènements » de la saisie du jour",privat:"CA des privatisations (fiches Privatisations)",motcle:"Ventes de caisse contenant des mots-clés",manuel:"Montant saisi à la main chaque mois"};
 const prmNorm=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 const prmToday=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Paris"});
 const prmEnd=k=>{const[y,m]=k.split("-").map(Number);return new Date(Date.UTC(y,m,0)).toISOString().slice(0,10)};
@@ -2204,6 +2204,11 @@ function prmBase(r,k,saisies){
       const v=Object.values(hit).reduce((a,x)=>a+x,0),nb=Object.keys(hit).length;
       return{v,note:(nb?nb+" produit"+(nb>1?"s":"")+" trouvé"+(nb>1?"s":""):"aucune vente trouvée avec ces mots-clés")+(manque?` · ${manque} jour${manque>1?"s":""} sans détail des ventes de caisse`:""),
         warn:!!manque||!nb,detail:Object.entries(hit).sort((a,b)=>b[1]-a[1])}}
+    case"privat":{if(!PRM.P)return{v:0,note:"privatisations illisibles",warn:1};
+      const l=PRM.P.filter(x=>x.date&&x.date.startsWith(k)&&["confirme","termine"].includes(x.statut)),sans=l.filter(x=>x.ttc==null).length;
+      const v=l.reduce((a,x)=>a+(x.ttc||0)/1.2,0);
+      return{v,note:`${l.length} privatisation${l.length>1?"s":""} confirmée${l.length>1?"s":""} ou terminée${l.length>1?"s":""} (montant TTC ramené en HT)`+(sans?` · ${sans} sans montant`:""),warn:!!sans,
+        detail:l.map(x=>[cptD(x.date)+" "+(x.nom||""),(x.ttc||0)/1.2])}}
     case"manuel":{const s=saisies&&saisies[r.id];return s==null||s===""?{v:0,note:"montant à saisir",warn:1,manuel:1}:{v:+s,note:"saisi à la main",manuel:1}}}
   return{v:0,note:"base inconnue",warn:1}}
 function prmCalc(r,base){const t=(+r.taux||0)/100;
@@ -2235,6 +2240,9 @@ async function prmOpen(){
 async function prmLoad(){const sb=CPT.sb;
   const[f,r,m]=await Promise.all([sb.from("primes_fiches").select("*").order("ordre").order("id"),sb.from("primes_regles").select("*").order("ordre").order("id"),sb.from("primes_mois").select("*")]);
   for(const x of[f,r,m])if(x.error)throw x.error;
+  try{const[pv,pp]=await Promise.all([cptAll(()=>sb.from("privatisations").select("id,date,statut,client,societe")),cptAll(()=>sb.from("privatisations_paiement").select("privatisation_id,devis,total"))]);
+    const pay={};pp.forEach(x=>pay[x.privatisation_id]=x);
+    PRM.P=pv.map(x=>{const y=pay[x.id]||{},t=y.total??y.devis;return{date:x.date,statut:x.statut,nom:x.societe||x.client,ttc:t==null?null:+t}})}catch(e){PRM.P=null}
   PRM.F=f.data;PRM.R=r.data;PRM.M={};m.data.forEach(x=>PRM.M[x.fiche_id+"|"+x.mois]=x);
   if(!PRM.mois){const t=prmToday();PRM.mois=t.slice(0,7)}}
 
