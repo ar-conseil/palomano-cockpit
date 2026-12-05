@@ -17,4 +17,6 @@ jobs:
         env:
           QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
           QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python essai_qweekle_clients.py
