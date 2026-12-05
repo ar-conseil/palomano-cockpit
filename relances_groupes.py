@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Relances des factures impayées des écoles et centres de loisirs, par e-mail depuis la boîte de la
-direction (lille@palomano.com, Microsoft Graph, droit Mail.Send déjà accordé).
+Relances des factures impayées des écoles et centres de loisirs, par e-mail (Microsoft Graph).
+Boîte d'envoi : relances_reglages.expediteur (choix de la direction : la boîte du parc). Le compte
+Microsoft connecté au dashboard doit avoir le droit « Envoyer en tant que » sur cette boîte, et
+l'application le droit Mail.Send.Shared. Vide : boîte du compte connecté.
 
   · Relance manuelle : le bouton « Relancer » de l'espace équipe (Facturation › Écoles & centres)
     ajoute une ligne « a_envoyer » dans relances_groupes ; elle part au passage suivant du robot.
@@ -28,7 +30,6 @@ from zoneinfo import ZoneInfo
 import fetch_sharepoint as ms
 import sync_facturation as sf
 
-EXPEDITEUR = "lille@palomano.com"
 PARIS = ZoneInfo("Europe/Paris")
 ESSAI = "--essai" in sys.argv
 MAX_AUTO_PAR_PASSAGE = 15            # garde-fou : jamais plus de 15 e-mails automatiques d'un coup
@@ -68,8 +69,8 @@ def message(organisme, factures):
     return objet, corps
 
 
-def jeton():
-    ms.SCOPE = "https://graph.microsoft.com/Mail.Send offline_access"
+def jeton(partagee=False):
+    ms.SCOPE = "https://graph.microsoft.com/Mail.Send" + (" https://graph.microsoft.com/Mail.Send.Shared" if partagee else "") + " offline_access"
     err = None
     for rt in (ms.load_cached(), __import__("os").environ.get("MS_REFRESH_TOKEN")):
         if not rt:
@@ -82,13 +83,14 @@ def jeton():
     return None, f"connexion Microsoft impossible ({err})"
 
 
-def envoyer(tok, a, objet, corps, copie=""):
+def envoyer(tok, a, objet, corps, copie="", expediteur=""):
     body = {"message": {"subject": objet, "body": {"contentType": "HTML", "content": corps},
                         "toRecipients": [{"emailAddress": {"address": x.strip()}} for x in a.replace(";", ",").split(",") if x.strip()]},
             "saveToSentItems": True}
     if copie:
         body["message"]["bccRecipients"] = [{"emailAddress": {"address": copie}}]
-    req = urllib.request.Request("https://graph.microsoft.com/v1.0/me/sendMail", data=json.dumps(body).encode(), method="POST",
+    qui = f"users/{urllib.parse.quote(expediteur)}" if expediteur else "me"
+    req = urllib.request.Request(f"https://graph.microsoft.com/v1.0/{qui}/sendMail", data=json.dumps(body).encode(), method="POST",
                                  headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=60).read()
@@ -152,7 +154,8 @@ def main():
     if not lots:
         return print(f"Relances écoles/centres : rien à envoyer (automatique {'activé' if reg.get('auto') else 'désactivé'})")
 
-    tok, err = jeton()
+    expediteur = (reg.get("expediteur") or "").strip()
+    tok, err = jeton(bool(expediteur))
     envoyes, erreurs = 0, 0
     for o, items in lots.items():
         dest = (contacts.get(o) or {}).get("email") or ""
@@ -169,7 +172,7 @@ def main():
             res = err
         else:
             objet, corps = message(o, fs_imp)
-            res = envoyer(tok, dest, objet, corps, (reg.get("copie") or "").strip())
+            res = envoyer(tok, dest, objet, corps, (reg.get("copie") or "").strip(), expediteur)
         ok = res is None
         stamp = dt.datetime.now(dt.timezone.utc).isoformat()
         for j, f in items:

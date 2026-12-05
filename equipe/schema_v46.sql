@@ -80,10 +80,12 @@ create table if not exists public.relances_reglages (
   premier_delai int not null default 15,       -- jours après la date de facture
   intervalle int not null default 15,          -- jours entre deux relances
   copie text default '',                       -- adresse en copie cachée de chaque relance (facultatif)
+  expediteur text default '',                  -- boîte d'envoi si ce n'est pas celle du compte connecté
   updated_by uuid references public.profiles on delete set null,
   updated_at timestamptz not null default now()
 );
-insert into public.relances_reglages (id) values (1) on conflict (id) do nothing;
+alter table public.relances_reglages add column if not exists expediteur text default '';
+insert into public.relances_reglages (id, expediteur) values (1, 'lamaillerie@palomano.com') on conflict (id) do nothing;
 
 alter table public.relances_reglages enable row level security;
 revoke all on public.relances_reglages from anon, public;
