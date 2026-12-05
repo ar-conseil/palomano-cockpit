@@ -148,6 +148,13 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python build_dashboard.py
 
+      - name: Primes de l'équipe (calcul de chaque mois)
+        env:
+          TZ: Europe/Paris
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python primes.py || echo "::warning::Primes non calculées"
+
       - name: Rodolph · CA des mois terminés (d'après la saisie du jour)
         env:
           TZ: Europe/Paris
