@@ -1,0 +1,28 @@
+name: Relance de test (temporaire)
+on:
+  push:
+    branches: ["claude/relances-test-*"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openpyxl==3.1.5 cryptography==44.0.2
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ms_token
+          key: ms-token-${{ github.run_id }}
+          restore-keys: ms-token-
+      - name: Envoi d'une relance de test à la direction
+        env:
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
+          MS_TOKEN_DIR: .ms_token
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python relances_groupes.py --test

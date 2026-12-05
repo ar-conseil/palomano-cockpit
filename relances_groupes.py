@@ -35,6 +35,7 @@ import sync_facturation as sf
 
 PARIS = ZoneInfo("Europe/Paris")
 ESSAI = "--essai" in sys.argv
+TEST_A = "lille@palomano.com"
 MAX_AUTO_PAR_PASSAGE = 15            # garde-fou : jamais plus de 15 e-mails automatiques d'un coup
 FINIES = {"Payé", "Annulée"}
 
@@ -114,7 +115,19 @@ def envoyer(tok, a, objet, corps, copie="", expediteur=""):
         return f"HTTP {e.code}"
 
 
+def test():
+    """--test : un e-mail d'exemple (facture fictive), avec la signature, envoyé à la boîte du compte connecté."""
+    reg = (sb("relances_reglages?id=eq.1&select=*", prefer="") or [{}])[0]
+    objet, corps = message("Exemple", [{"numero": "20261015-000123", "date_facture": "2026-10-15", "montant_ttc": 352.0}],
+                           reg.get("signature_html") or "")
+    tok, err = jeton()
+    res = err or envoyer(tok, TEST_A, "[TEST] " + objet, corps)
+    print("Relance de test : " + ("envoyée" if res is None else f"non envoyée ({res})"))
+
+
 def main():
+    if "--test" in sys.argv:
+        return test()
     if not sf.SB_URL or not sf.SB_KEY:
         return print("Relances écoles/centres : secrets Supabase absents, ignoré")
     try:
