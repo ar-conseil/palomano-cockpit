@@ -12,6 +12,7 @@ l'application le droit Mail.Send.Shared. Vide : boîte du compte connecté.
     une facture non payée est relancée à J+15 après sa date, puis tous les 15 jours, tant qu'elle
     n'est pas « Payé » ou « Annulée ». Du lundi au vendredi, de 9 h à 18 h (heure de Paris).
     Pas de relance automatique si le paiement est « À vérifier » ou si un encaissement est noté.
+  · Signature : relances_reglages.signature_html (dans Supabase, jamais dans ce dépôt public).
   · Un seul e-mail par organisme : toutes ses factures à relancer y sont listées.
   · Après l'envoi : 1re relance (ou, à défaut, 2e relance = dernière relance) notée sur la facture,
     recopiée dans l'Excel de suivi à la synchronisation suivante.
@@ -22,6 +23,7 @@ Variables : SUPABASE_URL, SUPABASE_SERVICE_KEY, connexion Microsoft (voir fetch_
 import datetime as dt
 import html
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -49,7 +51,7 @@ def fdate(iso):
     return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if iso else ""
 
 
-def message(organisme, factures):
+def message(organisme, factures, signature=""):
     """Objet et corps (HTML) de la relance. Aucune donnée n'est écrite ici : tout vient de Supabase."""
     plus = len(factures) > 1
     objet = (f"Palomano Lille – relance facture{'s' * plus} " + ", ".join(f"n° {f['numero']}" for f in factures))[:200]
@@ -66,7 +68,7 @@ def message(organisme, factures):
         "<p>Si le règlement est déjà parti, merci de ne pas tenir compte de ce message. Nous pouvons aussi vous "
         f"renvoyer {'les factures' if plus else 'la facture'} si besoin : il suffit de répondre à cet e-mail.</p>"
         "<p>Bien cordialement,</p>"
-        "<p>L'équipe Palomano Lille</p></div>")
+        + (f"<br>{signature}" if signature else "<p>L'équipe Palomano Lille</p>") + "</div>")
     return objet, corps
 
 
@@ -85,9 +87,21 @@ def jeton(partagee=False):
 
 
 def envoyer(tok, a, objet, corps, copie="", expediteur=""):
+    # Images de la signature (data:…) envoyées en pièces jointes intégrées (cid:), que les
+    # messageries affichent, contrairement aux images data: dans le texte.
+    pj = []
+
+    def cid(m):
+        n = f"sig{len(pj) + 1}"
+        pj.append({"@odata.type": "#microsoft.graph.fileAttachment", "name": f"{n}.{m.group(1)}",
+                   "contentType": f"image/{m.group(1)}", "contentBytes": m.group(2), "isInline": True, "contentId": n})
+        return f"cid:{n}"
+    corps = re.sub(r"data:image/([a-z]+);base64,([A-Za-z0-9+/=]+)", cid, corps)
     body = {"message": {"subject": objet, "body": {"contentType": "HTML", "content": corps},
                         "toRecipients": [{"emailAddress": {"address": x.strip()}} for x in a.replace(";", ",").split(",") if x.strip()]},
             "saveToSentItems": True}
+    if pj:
+        body["message"]["attachments"] = pj
     if copie:
         body["message"]["bccRecipients"] = [{"emailAddress": {"address": copie}}]
     qui = f"users/{urllib.parse.quote(expediteur)}" if expediteur else "me"
@@ -172,7 +186,7 @@ def main():
         elif not tok:
             res = err
         else:
-            objet, corps = message(o, fs_imp)
+            objet, corps = message(o, fs_imp, reg.get("signature_html") or "")
             res = envoyer(tok, dest, objet, corps, (reg.get("copie") or "").strip(), expediteur)
         ok = res is None
         stamp = dt.datetime.now(dt.timezone.utc).isoformat()
