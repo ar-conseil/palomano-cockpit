@@ -342,6 +342,38 @@ def find_ventes():
     return found[-1] if found else None
 
 
+def ventes_prod(deja):
+    """Ventes de caisse par produit (table ventes_jour, niveau « prod ») regroupées par mois, pour les jours que
+    l'export caisse ne couvre pas (`deja`). Sert à l'onglet Primes (bases « mots-clés » : nocturnes, CSE…).
+    Renvoie ({mois: [[libellé, HT], …]}, [jours couverts]) ; ({}, []) si Supabase n'est pas joignable."""
+    import urllib.request
+    url, key = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SERVICE_KEY")
+    if not url or not key:
+        return {}, []
+    rows = []
+    try:
+        for i in range(0, 200000, 1000):
+            req = urllib.request.Request(
+                url.rstrip("/") + f"/rest/v1/ventes_jour?niveau=eq.prod&select=date,label,ht&order=date,label&offset={i}&limit=1000",
+                headers={"apikey": key, "Authorization": f"Bearer {key}"})
+            part = json.loads(urllib.request.urlopen(req, timeout=30).read())
+            rows += part
+            if len(part) < 1000:
+                break
+    except Exception as e:
+        print(f"::warning::Ventes par produit non lues pour l'onglet Primes : {e}")
+        return {}, []
+    mois, jours = {}, set()
+    for x in rows:
+        d, lab = x.get("date") or "", str(x.get("label") or "")
+        if not d or d in deja or re.search(r"acompte|cadeau", lab, re.I):
+            continue
+        jours.add(d)
+        m = mois.setdefault(d[:7], {})
+        m[lab] = r2(m.get(lab, 0) + (x.get("ht") or 0))
+    return {k: sorted([l, v] for l, v in m.items() if v) for k, m in sorted(mois.items())}, sorted(jours)
+
+
 def main():
     for f in (F_SUIVI, F_YANNIKA, F_COLOR):
         if not f.exists():
@@ -380,6 +412,8 @@ def main():
         "avis": avis,
         "ventes": ventes,
     }
+    # Onglet Primes : ventes par produit des jours que l'export caisse ne couvre pas
+    data["ventesProd"], data["ventesProdDays"] = ventes_prod(set(ventes["days"]) if ventes else set())
     # Rentabilité : comptabilité tenue par Rodolph (Supabase), sinon l'ancienne vue sur les objectifs BP
     import rentabilite
     data["renta"] = rentabilite.depuis_supabase(data)

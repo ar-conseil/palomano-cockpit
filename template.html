@@ -404,6 +404,11 @@ table.cpt-bal tr.cpt-key td{font-weight:700;border-top:1.5px solid var(--axis)}
   .subbar{margin-left:0;width:100%}.subbar .controls{justify-content:flex-start}
   .pnav b{min-width:150px}
 }
+.prm-grid{grid-template-columns:1fr;gap:14px}.prm-off{opacity:.6}
+.prm-warn{color:var(--serious)}.prm-verse{margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+table.prm-tab td{vertical-align:top;white-space:normal}table.prm-tab td:nth-child(2){text-align:left}table.prm-tab td:first-child{text-align:left}table.prm-tab tfoot td{border-top:1.5px solid var(--axis)}
+.cpt-form textarea{border:1px solid var(--ring);background:var(--page);color:var(--ink);border-radius:9px;padding:7px 9px;font:inherit;font-size:13.5px;resize:vertical}
+#t-primes .pnav{display:flex;align-items:center;gap:6px}
 </style>
 </head>
 <body>
@@ -420,6 +425,7 @@ table.cpt-bal tr.cpt-key td{font-weight:700;border-top:1.5px solid var(--axis)}
     <div class="side-h">Comptabilité</div>
     <button role="tab" data-t="compta" title="Réservé à la direction : résultat, écritures, banque, trésorerie"><span class="gi"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg></span>Comptabilité générale</button>
     <div class="side-sub" id="cptNav"><span class="sh">États de synthèse</span><button data-ct="res"><span>Compte de résultat</span><span class="cpt-n" id="cptN-res" hidden></span></button><button data-ct="bal"><span>Balance des comptes</span><span class="cpt-n" id="cptN-bal" hidden></span></button><button data-ct="tr"><span>Trésorerie</span><span class="cpt-n" id="cptN-tr" hidden></span></button><button data-ct="prev"><span>Prévisionnels</span><span class="cpt-n" id="cptN-prev" hidden></span></button><span class="sh">Tenue et révision</span><button data-ct="ecr"><span>Journal des écritures</span><span class="cpt-n" id="cptN-ecr" hidden></span></button><button data-ct="bq"><span>Rapprochement bancaire</span><span class="cpt-n" id="cptN-bq" hidden></span></button><span class="sh">Clôture</span><button data-ct="exp"><span>Transmission à l'expert-comptable</span><span class="cpt-n" id="cptN-exp" hidden></span></button></div>
+    <button role="tab" data-t="primes" title="Réservé à la direction : primes de l'équipe calculées chaque mois"><span class="gi"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M14.8 9.2a3 3 0 1 0 0 5.6M8 11h5M8 13.4h5"/></svg></span>Primes</button>
   </nav>
   <div class="side-foot">
     <div><span class="dot" id="freshDot"></span><span id="freshTxt"></span></div>
@@ -722,6 +728,7 @@ table.cpt-bal tr.cpt-key td{font-weight:700;border-top:1.5px solid var(--axis)}
   </section>
 
   <section class="tab" data-tab="compta" id="t-compta"><div id="cptBody"></div></section>
+  <section class="tab" data-tab="primes" id="t-primes"><div id="prmBody"></div></section>
   <dialog id="cptDlg"><form id="cptDlgF" method="dialog"></form></dialog><div id="cptToast"></div>
 
   <footer id="foot"></footer>
@@ -836,7 +843,7 @@ function setPeriod(){
 }
 const TABCFG={synth:{per:1,cmp:1},ca:{per:1,cmp:1},clients:{per:1},
   qual:{info:"Toutes les semaines depuis l'ouverture · Colorhisto rempli chaque lundi"},
-  cost:{info:"Lecture mois par mois sur l'exercice BP (mai → avril)"},compta:{compta:1}};
+  cost:{info:"Lecture mois par mois sur l'exercice BP (mai → avril)"},compta:{compta:1},primes:{}};
 let TAB="synth";
 function cptMonthDefault(){const t=new Date().toISOString().slice(0,7);return t.startsWith(CPT.yr)?t:CPT.yr+"-12"}
 function paintBar(){
@@ -2159,6 +2166,169 @@ async function cptImportBP(file){
     if(!up.length)return cptToast("Aucune valeur calculée : ouvrez et enregistrez le BP dans Excel, puis réessayez");
     const{error}=await CPT.sb.from("compta_bp").upsert(up);if(error)throw error;up.forEach(r=>{(CPT.BP0[r.mois]=CPT.BP0[r.mois]||{})[r.ligne]=r.montant;(CPT.BP[r.mois]=CPT.BP[r.mois]||{})[r.ligne]=r.montant});cptBPOverlay();cptToast(`${up.length} repères du BP repris`);cptRender()}catch(e){cptFail(e)}}
 
+/* ───────────── PRIMES (direction seulement) ─────────────
+   Fiches, règles et versements dans Supabase (schema_v45.sql) : aucun nom ni taux dans le code.
+   La prime de chaque mois est recalculée à partir du CA de la saisie du jour (DATA.daily) et des ventes de caisse
+   par produit (export caisse DATA.ventes + DATA.ventesProd pour les jours suivants). */
+const PRM={loaded:false,F:[],R:[],M:{},P:null,mois:null,err:null};
+const PRM_BASES={total:"CA global HT",ecoles:"CA écoles + centres HT",ecoles_evol:"Hausse du CA écoles + centres vs même mois N-1",
+  event:"CA « Évènements » de la saisie du jour",privat:"CA des privatisations (fiches Privatisations)",motcle:"Ventes de caisse contenant des mots-clés",manuel:"Montant saisi à la main chaque mois"};
+const prmNorm=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+const prmToday=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Paris"});
+const prmEnd=k=>{const[y,m]=k.split("-").map(Number);return new Date(Date.UTC(y,m,0)).toISOString().slice(0,10)};
+const prmMoisL=k=>cap1(MOISL[+k.slice(5,7)-1]+" "+k.slice(0,4));
+const prmShift=(k,n)=>{const[y,m]=k.split("-").map(Number),d=new Date(Date.UTC(y,m-1+n,1));return d.toISOString().slice(0,7)};
+const prmPct=v=>(v==null||v==="")?"—":String(+v).replace(".",",")+" %";
+function prmDays(k){return DATA.daily.filter(r=>r[0].startsWith(k))}
+function prmSum(k,ix){return prmDays(k).reduce((a,r)=>a+ix.reduce((b,i)=>b+(+r[i]||0),0),0)}
+/* ventes de caisse du mois par produit : [[libellé, HT]] + jours non couverts */
+function prmVentes(k){const out=[],cov=new Set();const V=DATA.ventes;
+  if(V&&V.days){V.pd.forEach(([di,p,q,ht])=>{const d=V.days[di];if(!d.startsWith(k))return;cov.add(d);const pr=V.products[p];out.push([(pr[1]||"")+" "+(pr[2]||""),ht])})}
+  (DATA.ventesProd&&DATA.ventesProd[k]||[]).forEach(x=>out.push(x));(DATA.ventesProdDays||[]).forEach(d=>{if(d.startsWith(k))cov.add(d)});
+  const manque=prmDays(k).filter(r=>r[8]>0&&!cov.has(r[0])).length;return{rows:out,manque}}
+function prmMatch(label,mots){const l=prmNorm(label),w=l.split(/[^a-z0-9]+/);
+  return mots.some(m=>m.length>=4?l.includes(m):w.includes(m))}
+function prmMots(r){return prmNorm(r.mots_cles).split(/[,;]+/).map(s=>s.trim()).filter(Boolean)}
+/* base d'une règle pour un mois → {v, note, detail} */
+function prmBase(r,k,saisies){
+  const n=prmDays(k).filter(x=>x[8]>0).length;
+  switch(r.base){
+    case"total":return{v:prmSum(k,[8]),note:n+" jour"+(n>1?"s":"")+" saisis"};
+    case"ecoles":return{v:prmSum(k,[3,4]),note:"scolaires + centres et groupes"};
+    case"event":return{v:prmSum(k,[7]),note:"rubrique Évènements"};
+    case"ecoles_evol":{const k1=prmShift(k,-12),a=prmSum(k,[3,4]),b=prmSum(k1,[3,4]);
+      if(!prmDays(k1).some(x=>x[8]>0))return{v:0,note:"pas de données pour "+prmMoisL(k1)+" : rien à comparer",warn:1};
+      return{v:Math.max(0,a-b),note:`${fmtE(a)} contre ${fmtE(b)} en ${prmMoisL(k1)}`}}
+    case"motcle":{const mots=prmMots(r);if(!mots.length)return{v:0,note:"aucun mot-clé",warn:1};
+      const{rows,manque}=prmVentes(k),hit={};rows.forEach(([l,ht])=>{if(prmMatch(l,mots))hit[l]=(hit[l]||0)+(+ht||0)});
+      const v=Object.values(hit).reduce((a,x)=>a+x,0),nb=Object.keys(hit).length;
+      return{v,note:(nb?nb+" produit"+(nb>1?"s":"")+" trouvé"+(nb>1?"s":""):"aucune vente trouvée avec ces mots-clés")+(manque?` · ${manque} jour${manque>1?"s":""} sans détail des ventes de caisse`:""),
+        warn:!!manque||!nb,detail:Object.entries(hit).sort((a,b)=>b[1]-a[1])}}
+    case"privat":{if(!PRM.P)return{v:0,note:"privatisations illisibles",warn:1};
+      const l=PRM.P.filter(x=>x.date&&x.date.startsWith(k)&&["confirme","termine"].includes(x.statut)),sans=l.filter(x=>x.ttc==null).length;
+      const v=l.reduce((a,x)=>a+(x.ttc||0)/1.2,0);
+      return{v,note:`${l.length} privatisation${l.length>1?"s":""} confirmée${l.length>1?"s":""} ou terminée${l.length>1?"s":""} (montant TTC ramené en HT)`+(sans?` · ${sans} sans montant`:""),warn:!!sans,
+        detail:l.map(x=>[cptD(x.date)+" "+(x.nom||""),(x.ttc||0)/1.2])}}
+    case"manuel":{const s=saisies&&saisies[r.id];return s==null||s===""?{v:0,note:"montant à saisir",warn:1,manuel:1}:{v:+s,note:"saisi à la main",manuel:1}}}
+  return{v:0,note:"base inconnue",warn:1}}
+function prmCalc(r,base){const t=(+r.taux||0)/100;
+  if(r.seuil==null||r.seuil===""||r.taux_au_dela==null||r.taux_au_dela==="")return base*t;
+  const s=+r.seuil,t2=(+r.taux_au_dela||0)/100;
+  return r.mode_palier==="total"?(base>s?base*t2:base*t):Math.min(base,s)*t+Math.max(0,base-s)*t2}
+const prmActive=(r,k)=>(!r.debut||r.debut.slice(0,7)<=k)&&(!r.fin||r.fin.slice(0,7)>=k);
+function prmFiche(f,k){const m=PRM.M[f.id+"|"+k]||{},lignes=PRM.R.filter(r=>r.fiche_id===f.id&&prmActive(r,k)).map(r=>{const b=prmBase(r,k,m.saisies);return{r,b,p:prmCalc(r,b.v)}});
+  return{lignes,total:lignes.reduce((a,x)=>a+x.p,0),m}}
+function prmStatut(k){const t=prmToday();if(k>t.slice(0,7))return"futur";if(prmEnd(k)>=t)return"cours";
+  return prmDays(k).some(r=>PROV.has(r[0]))?"prov":"fini"}
+
+async function prmOpen(){
+  const b=$("prmBody");if(PRM.loaded)return prmRender();
+  b.innerHTML=`<div class="card" style="max-width:640px;margin:30px auto;text-align:center">Chargement des primes…</div>`;
+  const msg=h=>b.innerHTML=`<div class="card" style="max-width:640px;margin:30px auto;text-align:center;line-height:1.6">${h}</div>`;
+  try{
+    await cptLib("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",()=>window.supabase);
+    await cptLib("../config.js",()=>window.PALO_CONFIG);
+    const C=window.PALO_CONFIG;
+    CPT.sb=CPT.sb||supabase.createClient(C.supabaseUrl,C.supabaseAnonKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+    const{data:{session}}=await CPT.sb.auth.getSession();
+    if(!session)return msg(`<h3 style="margin-top:0">Connexion nécessaire</h3><p>Les primes utilisent votre compte de l'espace équipe (réservé à la direction).</p><p><a class="btn" href="../" target="_blank" rel="noopener">Se connecter à l'espace équipe</a> puis revenir ici et rouvrir l'onglet.</p>`);
+    const{data:me}=await CPT.sb.from("profiles").select("role").eq("id",session.user.id).maybeSingle();
+    if(!me||me.role!=="direction")return msg("<h3 style='margin-top:0'>Accès réservé à la direction</h3><p>Votre compte n'a pas accès aux primes.</p>");
+    await prmLoad();PRM.loaded=true;prmRender();
+  }catch(e){msg(`<p>Les primes n'ont pas pu se charger : ${esc(e.message||e)}</p>${/primes_/.test(e.message||"")?"<p>Le script <b>schema_v45.sql</b> n'est pas encore exécuté dans Supabase.</p>":""}`)}
+}
+async function prmLoad(){const sb=CPT.sb;
+  const[f,r,m]=await Promise.all([sb.from("primes_fiches").select("*").order("ordre").order("id"),sb.from("primes_regles").select("*").order("ordre").order("id"),sb.from("primes_mois").select("*")]);
+  for(const x of[f,r,m])if(x.error)throw x.error;
+  try{const[pv,pp]=await Promise.all([cptAll(()=>sb.from("privatisations").select("id,date,statut,client,societe")),cptAll(()=>sb.from("privatisations_paiement").select("privatisation_id,devis,total"))]);
+    const pay={};pp.forEach(x=>pay[x.privatisation_id]=x);
+    PRM.P=pv.map(x=>{const y=pay[x.id]||{},t=y.total??y.devis;return{date:x.date,statut:x.statut,nom:x.societe||x.client,ttc:t==null?null:+t}})}catch(e){PRM.P=null}
+  PRM.F=f.data;PRM.R=r.data;PRM.M={};m.data.forEach(x=>PRM.M[x.fiche_id+"|"+x.mois]=x);
+  if(!PRM.mois){const t=prmToday();PRM.mois=t.slice(0,7)}}
+
+function prmRender(){
+  const b=$("prmBody"),k=PRM.mois,st=prmStatut(k),act=PRM.F.filter(f=>f.actif);
+  const stl={futur:"Mois à venir",cours:"Mois en cours : montant provisoire, il évolue chaque jour",prov:"Mois terminé, mais des journées ne sont pas encore validées dans la saisie du jour",fini:"Mois terminé : calcul définitif"}[st];
+  const cards=PRM.F.map(f=>{const c=prmFiche(f,k),m=c.m,verse=m.montant_verse!=null;
+    const rows=c.lignes.map(({r,b,p})=>`<tr><td class="cpt-wrap"><b>${esc(r.libelle||PRM_BASES[r.base])}</b><br><span class="muted" style="font-size:12px">${esc(PRM_BASES[r.base])}${r.base==="motcle"?" : "+esc(r.mots_cles||""):""}</span></td>
+      <td>${b.manuel?`<input class="prm-saisie" data-f="${f.id}" data-r="${r.id}" type="number" step="0.01" min="0" value="${m.saisies&&m.saisies[r.id]!=null?esc(m.saisies[r.id]):""}" placeholder="€ HT" style="width:110px">`:fmtE(b.v)}
+        <br><span class="${b.warn?"prm-warn":"muted"}" style="font-size:11.5px"${b.detail&&b.detail.length?` data-tip="${esc(b.detail.slice(0,12).map(([l,v])=>l+" : "+fmtE(v)).join(" · "))}"`:""}>${esc(b.note)}</span></td>
+      <td>${prmPct(r.taux)}${r.seuil!=null&&r.taux_au_dela!=null?`<br><span class="muted" style="font-size:11.5px">${prmPct(r.taux_au_dela)} au-delà de ${fmtE(+r.seuil)}${r.mode_palier==="total"?" (sur tout le CA)":" (sur la part au-delà)"}</span>`:""}</td>
+      <td style="text-align:right"><b>${fmtE(p,2)}</b></td><td><button class="btn" data-er="${r.id}" title="Modifier la règle">Modifier</button></td></tr>`).join("");
+    const none=!PRM.R.some(r=>r.fiche_id===f.id);
+    return`<div class="card prm-card${f.actif?"":" prm-off"}"><div class="cpt-head"><div><h3 style="margin:0">${esc(f.nom)}${f.actif?"":" <span class='muted'>(inactive)</span>"}</h3><span class="muted">${esc(f.poste||"")}</span></div>
+      <div class="controls"><button class="btn" data-ef="${f.id}">Fiche</button><button class="btn" data-ar="${f.id}">+ Règle</button></div></div>
+      ${f.note?`<p class="muted" style="font-size:12.5px;margin:4px 0 8px;white-space:pre-line">${esc(f.note)}</p>`:""}
+      ${none?`<p class="prm-warn" style="margin:10px 0">Règles de prime à définir : ajoutez une règle quand elles sont connues.</p>`:
+        rows?`<div class="tablewrap"><table class="cpt-tab prm-tab"><thead><tr><th>Règle</th><th>Base du mois</th><th>Taux</th><th style="text-align:right">Prime</th><th></th></tr></thead><tbody>${rows}</tbody>
+          <tfoot><tr><td colspan="3"><b>Total ${prmMoisL(k)}</b></td><td style="text-align:right"><b>${fmtE(c.total,2)}</b></td><td></td></tr></tfoot></table></div>`:`<p class="muted">Aucune règle valable sur ce mois.</p>`}
+      ${none?"":`<div class="prm-verse">${verse?`Versée : <b>${fmtE(+m.montant_verse,2)}</b>${m.verse_le?" le "+cptD(m.verse_le):""}${Math.abs(+m.montant_verse-c.total)>=.01?` <span class="prm-warn">(le calcul donne aujourd'hui ${fmtE(c.total,2)})</span>`:""} <button class="btn" data-uv="${f.id}">Annuler le versement</button>`:
+        st==="fini"||st==="prov"?`<button class="btn cpt-pri" data-vs="${f.id}" data-mt="${c.total.toFixed(2)}">Marquer comme versée (${fmtE(c.total,2)})</button> <span class="muted" style="font-size:12px">fige le montant de ce mois</span>`:""}</div>`}</div>`}).join("");
+  // récapitulatif des 12 derniers mois
+  const ms=[...Array(12)].map((_,i)=>prmShift(k,i-11)).filter(x=>x>=FIRST.slice(0,7));
+  const recap=act.length?`<div class="card" style="margin-top:14px"><h3 style="margin:0 0 8px">Primes des 12 derniers mois</h3><div class="tablewrap"><table class="cpt-tab prm-rec"><thead><tr><th>Personne</th>${ms.map(x=>`<th>${MOIS[+x.slice(5)-1]} ${x.slice(2,4)}</th>`).join("")}<th>Total</th></tr></thead><tbody>
+    ${act.map(f=>{let t=0;return`<tr><td style="text-align:left">${esc(f.nom)}</td>${ms.map(x=>{const c=prmFiche(f,x),m=c.m,v=m.montant_verse!=null?+m.montant_verse:c.total;t+=v;
+      return`<td class="${x===k?"cpt-cur":""}" title="${m.montant_verse!=null?"versée":prmStatut(x)==="fini"?"calculée, pas encore marquée versée":"provisoire"}">${c.lignes.length?fmtE(v)+(m.montant_verse!=null?" ✓":prmStatut(x)!=="fini"?"*":""):"—"}</td>`}).join("")}<td><b>${fmtE(t)}</b></td></tr>`}).join("")}
+    </tbody></table></div><p class="muted" style="font-size:12px;margin:6px 0 0">✓ versée · * provisoire (mois en cours ou journées à valider)</p></div>`:"";
+  b.innerHTML=`<div class="cpt-bar"><div><div class="cpt-eyebrow">Réservé à la direction · montants HT</div><h2 class="cpt-title">Primes de l'équipe</h2>
+      <p class="cpt-desc">Calcul automatique chaque mois à partir du chiffre d'affaires du dashboard. ${esc(stl)}.</p></div><span style="flex:1"></span>
+      <span class="pnav"><button class="parr" id="prmPrev" aria-label="Mois précédent">‹</button><b>${prmMoisL(k)}</b><button class="parr" id="prmNext" aria-label="Mois suivant">›</button></span>
+      <button class="btn cpt-pri" id="prmAddF">+ Ajouter une personne</button><button class="btn" id="prmReload">Actualiser</button></div>
+    ${PRM.F.length?`<div class="grid prm-grid">${cards}</div>`:`<div class="card"><p>Aucune fiche de prime. Ajoutez une personne, puis ses règles.</p></div>`}${recap}`;
+  $("prmPrev").onclick=()=>{PRM.mois=prmShift(k,-1);prmRender()};
+  $("prmNext").disabled=k>=prmToday().slice(0,7);$("prmNext").onclick=()=>{PRM.mois=prmShift(k,1);prmRender()};
+  $("prmPrev").disabled=k<=FIRST.slice(0,7);
+  $("prmAddF").onclick=()=>prmEditF({});
+  $("prmReload").onclick=async()=>{PRM.loaded=false;await prmOpen()};
+  b.querySelectorAll("[data-ef]").forEach(x=>x.onclick=()=>prmEditF(PRM.F.find(f=>f.id===+x.dataset.ef)));
+  b.querySelectorAll("[data-ar]").forEach(x=>x.onclick=()=>prmEditR({fiche_id:+x.dataset.ar}));
+  b.querySelectorAll("[data-er]").forEach(x=>x.onclick=()=>prmEditR(PRM.R.find(r=>r.id===+x.dataset.er)));
+  b.querySelectorAll("[data-vs]").forEach(x=>x.onclick=()=>prmVerse(+x.dataset.vs,+x.dataset.mt));
+  b.querySelectorAll("[data-uv]").forEach(x=>x.onclick=()=>prmVerse(+x.dataset.uv,null));
+  b.querySelectorAll(".prm-saisie").forEach(x=>x.onchange=()=>prmSaisie(+x.dataset.f,x.dataset.r,x.value));
+}
+async function prmMoisUpsert(fid,patch){const k=PRM.mois,cur=PRM.M[fid+"|"+k]||{saisies:{}};
+  const row={fiche_id:fid,mois:k,saisies:cur.saisies||{},montant_verse:cur.montant_verse??null,verse_le:cur.verse_le??null,note:cur.note??null,...patch,updated_at:new Date().toISOString()};
+  const{data,error}=await CPT.sb.from("primes_mois").upsert(row).select().single();if(error)throw error;PRM.M[fid+"|"+k]=data}
+async function prmSaisie(fid,rid,v){try{const s={...((PRM.M[fid+"|"+PRM.mois]||{}).saisies||{})};if(v==="")delete s[rid];else s[rid]=+v;
+  await prmMoisUpsert(fid,{saisies:s});cptToast("Montant enregistré");prmRender()}catch(e){cptFail(e)}}
+async function prmVerse(fid,mt){try{
+  if(mt==null){if(!confirm("Annuler le versement de ce mois ? Le montant redeviendra calculé automatiquement."))return;await prmMoisUpsert(fid,{montant_verse:null,verse_le:null})}
+  else await prmMoisUpsert(fid,{montant_verse:mt,verse_le:prmToday()});
+  cptToast(mt==null?"Versement annulé":"Prime marquée versée");prmRender()}catch(e){cptFail(e)}}
+async function prmEditF(f){
+  const r=await cptDialog(f.id?"Modifier la fiche":"Nouvelle personne",`<div class="cpt-form">
+    <label>Nom<input name="nom" value="${esc(f.nom||"")}" required></label>
+    <label>Poste<input name="poste" value="${esc(f.poste||"")}"></label>
+    <label class="full">Note (objectifs, remarques de l'entretien…)<textarea name="note" rows="4">${esc(f.note||"")}</textarea></label>
+    <label>Ordre d'affichage<input type="number" name="ordre" value="${f.ordre??PRM.F.length}"></label>
+    <label>Statut<select name="actif"><option value="1" ${f.actif!==false?"selected":""}>Active</option><option value="0" ${f.actif===false?"selected":""}>Inactive (n'est plus calculée dans le récapitulatif)</option></select></label></div>`,{del:!!f.id});
+  if(!r)return;try{
+    if(r.a==="del"){if(!confirm("Supprimer cette fiche, ses règles et ses versements enregistrés ?"))return;const{error}=await CPT.sb.from("primes_fiches").delete().eq("id",f.id);if(error)throw error}
+    else{const row={nom:r.data.nom.trim(),poste:r.data.poste.trim()||null,note:r.data.note.trim()||null,ordre:+r.data.ordre||0,actif:r.data.actif==="1",updated_at:new Date().toISOString()};
+      const{error}=f.id?await CPT.sb.from("primes_fiches").update(row).eq("id",f.id):await CPT.sb.from("primes_fiches").insert(row);if(error)throw error}
+    await prmLoad();prmRender();cptToast("Fiche enregistrée")}catch(e){cptFail(e)}}
+async function prmEditR(x){
+  const opt=Object.entries(PRM_BASES).map(([k,l])=>`<option value="${k}" ${(x.base||"total")===k?"selected":""}>${l}</option>`).join("");
+  const r=await cptDialog(x.id?"Modifier la règle":"Nouvelle règle",`<div class="cpt-form">
+    <label class="full">Libellé<input name="libelle" value="${esc(x.libelle||"")}" placeholder="ex. CA des activités nocturnes"></label>
+    <label class="full">Base de calcul<select name="base">${opt}</select></label>
+    <label class="full">Mots-clés (seulement pour « ventes de caisse contenant des mots-clés », séparés par des virgules)<input name="mots_cles" value="${esc(x.mots_cles||"")}" placeholder="ex. bouh, noel, nocturne"></label>
+    <label>Taux (%)<input type="number" step="0.01" name="taux" value="${x.taux??""}" required></label>
+    <label>Palier facultatif (€ HT)<input type="number" step="1" name="seuil" value="${x.seuil??""}" placeholder="ex. 5000"></label>
+    <label>Taux au-delà du palier (%)<input type="number" step="0.01" name="taux_au_dela" value="${x.taux_au_dela??""}"></label>
+    <label>Le taux au-delà s'applique<select name="mode_palier"><option value="tranches" ${x.mode_palier!=="total"?"selected":""}>à la part au-delà du palier</option><option value="total" ${x.mode_palier==="total"?"selected":""}>à tout le CA du mois</option></select></label>
+    <label>Valable à partir du<input type="date" name="debut" value="${x.debut||""}"></label>
+    <label>Jusqu'au (vide = sans fin)<input type="date" name="fin" value="${x.fin||""}"></label></div>
+    <p class="muted" style="font-size:12px;margin:8px 0 0">Pour changer un taux sans toucher aux mois passés : mettez une date de fin à cette règle et créez-en une nouvelle à partir du mois suivant.</p>`,{del:!!x.id});
+  if(!r)return;try{
+    if(r.a==="del"){if(!confirm("Supprimer cette règle ?"))return;const{error}=await CPT.sb.from("primes_regles").delete().eq("id",x.id);if(error)throw error}
+    else{const d=r.data,n=v=>v===""?null:+v;
+      const row={fiche_id:x.fiche_id,libelle:d.libelle.trim(),base:d.base,mots_cles:d.mots_cles.trim()||null,taux:+d.taux||0,seuil:n(d.seuil),taux_au_dela:n(d.taux_au_dela),
+        mode_palier:d.mode_palier,debut:d.debut||null,fin:d.fin||null,updated_at:new Date().toISOString()};
+      const{error}=x.id?await CPT.sb.from("primes_regles").update(row).eq("id",x.id):await CPT.sb.from("primes_regles").insert({...row,ordre:PRM.R.filter(y=>y.fiche_id===x.fiche_id).length});if(error)throw error}
+    await prmLoad();prmRender();cptToast("Règle enregistrée")}catch(e){cptFail(e)}}
+
 // theme
 const root=document.documentElement;
 try{const t=localStorage.getItem("palo.theme");if(t)root.dataset.theme=t}catch(e){}
@@ -2173,7 +2343,7 @@ function showTab(t){
   document.querySelectorAll("section.tab").forEach(s=>s.classList.toggle("on",s.dataset.tab===t&&!s.dataset.off));
   try{localStorage.setItem("palo.tab",t)}catch(e){}
   paintBar();
-  Object.values(CH).forEach(c=>c.resize());if(t==="clients")drawMap();if(t==="compta")cptOpen();
+  Object.values(CH).forEach(c=>c.resize());if(t==="clients")drawMap();if(t==="compta")cptOpen();if(t==="primes")prmOpen();
 }
 $("tabs").onclick=e=>{const b=e.target.closest("button");if(!b)return;
   if(b.dataset.ct){CPT.tab=b.dataset.ct;if(TAB!=="compta")showTab("compta");else{showTab("compta");if(CPT.loaded)cptRender()}return}
@@ -2218,7 +2388,7 @@ if(location.protocol.startsWith("http")){
   const remembered=()=>{try{return Object.keys(localStorage).some(k=>k.startsWith("palo.key."))}catch(e){return false}};
   setInterval(async()=>{
     try{const v=await (await fetch("version.json",{cache:"no-store"})).json();
-      if(document.querySelector('#tabs button[data-t="compta"][aria-selected="true"]')||$("cptDlg").open)return;
+      if(document.querySelector('#tabs button[data-t="compta"][aria-selected="true"],#tabs button[data-t="primes"][aria-selected="true"]')||$("cptDlg").open)return;
       if(v.generatedAt&&v.generatedAt!==DATA.generatedAt&&remembered())location.reload()}catch(e){}
   },60*1000);   // vérifie chaque minute (actualisation déclenchée par Supabase toutes les 15 min et à chaque saisie du jour)
 }
