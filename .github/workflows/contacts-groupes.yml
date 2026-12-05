@@ -1,0 +1,32 @@
+name: Coordonnées écoles et centres (Qweekle)
+
+# Lecture longue des fiches clients et des factures Qweekle : une fois par nuit, à part de
+# l'actualisation du site (qui tourne toutes les 15 min et annulerait un passage trop long).
+on:
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contacts-groupes
+  cancel-in-progress: false
+
+jobs:
+  contacts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Coordonnées des écoles et centres lues dans Qweekle
+        env:
+          QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
+          QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python sync_contacts_groupes.py ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
