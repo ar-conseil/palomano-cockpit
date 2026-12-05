@@ -1,0 +1,20 @@
+name: Essai Qweekle (clients, lecture seule)
+on:
+  push:
+    branches: [claude/project-thread-roz7r8]
+    paths: [essai_qweekle_clients.py, .github/workflows/essai-qweekle.yml]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Essai
+        env:
+          QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
+          QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
+        run: python essai_qweekle_clients.py
