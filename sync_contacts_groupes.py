@@ -12,8 +12,9 @@ Rattachement d'un organisme à sa fiche client Qweekle, du plus sûr au moins s�
   Sinon l'organisme reste « à compléter » : on saisit les coordonnées à la main sur le site.
 Une fiche corrigée à la main sur le site (manuel = true) n'est jamais écrasée.
 
-Lecture longue (toutes les fiches clients et les ventes récentes) : faite une fois par jour au plus,
-sauf avec --force. --essai : lit tout, n'écrit rien, n'affiche que des nombres (journaux publics).
+Lecture longue : lancée chaque nuit par son propre workflow (contacts-groupes.yml), une fois par jour
+au plus sauf avec --force. En semaine, seules les factures des 45 derniers jours sont cherchées dans
+les ventes ; le dimanche (et avec --force), tout l'historique. --essai : lit tout, n'écrit rien, n'affiche que des nombres (journaux publics).
 
 Qweekle (session du back-office, voir sync_commandes.py) :
   GET /api/clients?page=N               fiches clients (50 par page) : email, phone, address, zip, city…
@@ -33,6 +34,7 @@ import sync_commandes as sc
 GROUPES = {"ecole-enseignement", "collectivite-alsh", "association", "entreprise", "comite-dentreprise"}
 VIDES = {"de", "la", "le", "les", "du", "des", "d", "l", "et", "a", "au", "aux", "en", "sur", "pour"}
 ESSAI, FORCE = "--essai" in sys.argv, "--force" in sys.argv
+COMPLET = ESSAI or FORCE or dt.date.today().weekday() == 6
 MAX_PAGES_VENTES = 1500
 
 
@@ -73,13 +75,11 @@ def sb_state(key, ok, msg):
 
 
 def deja_fait_aujourdhui():
-    """Lecture longue : une fois par jour, le soir ou la nuit (21 h - 7 h), sauf si jamais réussie."""
     r = sc.sb("sync_state?key=eq.contacts_groupes&select=ok,synced_at", prefer="") or []
     if not r or not r[0].get("ok"):
         return False
     last = dt.datetime.fromisoformat(r[0]["synced_at"].replace("Z", "+00:00"))
-    h = dt.datetime.now(sc.PARIS).hour
-    return dt.datetime.now(dt.timezone.utc) - last < dt.timedelta(hours=20) or 7 <= h < 21
+    return dt.datetime.now(dt.timezone.utc) - last < dt.timedelta(hours=20)
 
 
 def score(a, b):
@@ -127,6 +127,8 @@ def main():
         if contacts.get(o, {}).get("fiabilite") == "certain" and contacts[o].get("qweekle_id"):
             continue
         for f in fs:
+            if not COMPLET and (f.get("date_facture") or "") < (dt.date.today() - dt.timedelta(days=45)).isoformat():
+                continue                       # recherche dans tout l'historique : le dimanche seulement
             n = digits(f["numero"])
             if len(n) >= 12:
                 cherche[n] = (o, f.get("date_facture"))
