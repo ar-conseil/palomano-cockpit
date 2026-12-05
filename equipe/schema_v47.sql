@@ -85,7 +85,7 @@ create table if not exists public.relances_reglages (
   updated_at timestamptz not null default now()
 );
 alter table public.relances_reglages add column if not exists expediteur text default '';
-insert into public.relances_reglages (id, expediteur) values (1, 'lamaillerie@palomano.com') on conflict (id) do nothing;
+insert into public.relances_reglages (id) values (1) on conflict (id) do nothing;   -- expediteur vide = lille@palomano.com (compte connecté)
 
 alter table public.relances_reglages enable row level security;
 revoke all on public.relances_reglages from anon, public;

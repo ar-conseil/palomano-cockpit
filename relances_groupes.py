@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Relances des factures impayées des écoles et centres de loisirs, par e-mail (Microsoft Graph).
-Boîte d'envoi : relances_reglages.expediteur (choix de la direction : la boîte du parc). Le compte
+Boîte d'envoi : celle du compte connecté (lille@palomano.com, choix de la direction le 05/12). Pour une
+autre boîte : relances_reglages.expediteur. Le compte
 Microsoft connecté au dashboard doit avoir le droit « Envoyer en tant que » sur cette boîte, et
 l'application le droit Mail.Send.Shared. Vide : boîte du compte connecté.
 
