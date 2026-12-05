@@ -739,6 +739,15 @@ table.chg tr.sy td.n{height:34px;font-size:14px}
 .ch-pick label{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:center;padding:7px 10px;border-radius:12px;background:var(--bg);cursor:pointer;font-size:13.5px;font-weight:500;color:var(--ink)}
 .ch-pick label b{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:800}
 .ch-pick input{display:none}.ch-pick label:has(input:checked){box-shadow:inset 0 0 0 2px var(--ink);background:#fff}
+.prm-h{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.prm-h h3{margin:0}.prm-h small{color:var(--muted)}
+.prm-card{margin-bottom:12px}.prm-off{opacity:.6}.prm-warn{color:#c2622f}
+.prm-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.prm-bar b{min-width:130px;text-align:center}
+.prm-tw{overflow-x:auto}table.prm-t{width:100%;border-collapse:collapse;font-size:13.5px}
+.prm-t th{text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--line,#e7e5e1)}
+.prm-t td{padding:8px;border-bottom:1px solid var(--line,#e7e5e1);vertical-align:top}.prm-t td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.prm-t td small.prm-warn{color:#c2622f}.prm-t .num{text-align:right;white-space:nowrap}.prm-t tfoot td{font-weight:700;border-bottom:0}
+.prm-rec td,.prm-rec th{white-space:nowrap}.prm-rec .cur{background:var(--bg)}
+.prm-in{width:110px;border:1px solid var(--line,#e7e5e1);border-radius:8px;padding:5px 7px;font:inherit}.prm-v{margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.prm-v small{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -980,7 +989,7 @@ const NAV=[
   {h:"Réservations"},
   {t:"anniv",l:"Anniversaires",i:"cake"},{t:"annivplan",l:"Planning anniversaires",i:"cal"},{t:"centres",l:"Centres de loisirs",i:"tent"},{t:"ecoles",l:"Écoles",i:"school"},{t:"privat",l:"Privatisations",i:"star"},
   {h:"Équipe"},
-  {t:"demandes",l:"Demandes",i:"inbox",b:"bDem"},{t:"factu",l:"Facturation",i:"euro",b:"bFac",mgr:true},{t:"heures",l:"Heures",i:"clock",mgr:true},{t:"saisie",l:"Saisie du jour",i:"euro",saisie:true,b:"bSaisie"},{t:"codes",l:"Codes et accès",i:"key",codes:true},{t:"reglages",l:"Réglages",i:"gear",b:"bReg",mgr:true},
+  {t:"demandes",l:"Demandes",i:"inbox",b:"bDem"},{t:"factu",l:"Facturation",i:"euro",b:"bFac",mgr:true},{t:"heures",l:"Heures",i:"clock",mgr:true},{t:"saisie",l:"Saisie du jour",i:"euro",saisie:true,b:"bSaisie"},{t:"codes",l:"Codes et accès",i:"key",codes:true},{t:"primes",l:"Primes",i:"euro",dir:true},{t:"reglages",l:"Réglages",i:"gear",b:"bReg",mgr:true},
   {h:"Objectifs"},
   {t:"objectifs",l:"Objectifs",i:"target"},{t:"colorhisto",l:"Colorhisto",i:"palette",ch:true},{t:"chiffres",l:"Mes chiffres",i:"chart",mgr:true},
 ];
@@ -1694,6 +1703,110 @@ async function codeForm(r){
   if(!row.service)return fail("Indique le nom du site");
   const{error}=r?await S.sb.from("codes_acces").update(row).eq("id",r.id):await S.sb.from("codes_acces").insert(row);
   if(error)return fail(error);toast(r?"Code enregistré":"Code ajouté");render();
+}
+
+/* ═════════ PRIMES (direction seulement) ═════════
+   Fiches, règles et versements : tables primes_fiches, primes_regles, primes_mois (schema_v45) ; aucun nom
+   ni taux dans le code. La prime de chaque mois est calculée par le robot (primes.py, à chaque actualisation,
+   d'après le CA du dashboard) dans primes_calcul (schema_v46). Une modification relance l'actualisation. */
+const PRM_BASES={total:"CA global HT",ecoles:"CA écoles + centres HT",ecoles_evol:"Hausse du CA écoles + centres vs même mois N-1",
+  event:"CA « Évènements » de la saisie du jour",privat:"CA des privatisations (onglet Privatisations)",motcle:"Ventes de caisse contenant des mots-clés",manuel:"Montant saisi à la main chaque mois"};
+const PRM_MOIS=["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+const prmML=k=>{const s=PRM_MOIS[+k.slice(5,7)-1]+" "+k.slice(0,4);return s[0].toUpperCase()+s.slice(1)};
+const prmShift=(k,n)=>{const y=+k.slice(0,4),m=+k.slice(5,7)-1+n;return`${y+Math.floor(m/12)}-${String((m%12+12)%12+1).padStart(2,"0")}`};
+const prmPct=v=>v==null||v===""?"—":String(+v).replace(".",",")+" %";
+let PRM_K=null;
+VIEWS.primes=async m=>{
+  if(!isDirection())return m.innerHTML=topbar("Primes")+`<div class="card"><div class="empty">Réservé à la direction.</div></div>`;
+  const ro=!!S.real,k=PRM_K||(PRM_K=TODAY().slice(0,7));
+  const[F,R,M,C]=await Promise.all([S.sb.from("primes_fiches").select("*").order("ordre").order("id"),S.sb.from("primes_regles").select("*").order("ordre").order("id"),
+    S.sb.from("primes_mois").select("*"),S.sb.from("primes_calcul").select("*")]);
+  const err=[F,R,M,C].find(x=>x.error);
+  if(err)return m.innerHTML=topbar("Primes")+`<div class="card"><div class="empty">L'onglet n'est pas encore installé : la direction doit exécuter <b>schema_v45.sql</b> puis <b>schema_v46.sql</b> dans Supabase.</div></div>`;
+  const fiches=F.data,regles=R.data,vm={},calc={};
+  M.data.forEach(x=>vm[x.fiche_id+"|"+x.mois]=x);C.data.forEach(x=>calc[x.fiche_id+"|"+x.mois]=x);
+  const majs=C.data.map(x=>x.calcule_at).sort(),maj=majs[majs.length-1];
+  const editedAfter=[...F.data,...R.data,...M.data].some(x=>x.updated_at&&maj&&x.updated_at>maj);
+  const c0=calc[(fiches[0]||{}).id+"|"+k],st=c0?c0.statut:(k<TODAY().slice(0,7)?"fini":"cours");
+  const stl={cours:"Mois en cours : montant provisoire, il évolue chaque jour",prov:"Mois terminé, mais des journées ne sont pas encore validées dans la saisie du jour",fini:"Mois terminé : calcul définitif"}[st]||"";
+  const card=f=>{const c=calc[f.id+"|"+k],v=vm[f.id+"|"+k]||{},rf=regles.filter(r=>r.fiche_id===f.id),byR={};(c?.lignes||[]).forEach(l=>byR[l.regle_id]=l);
+    const lignes=rf.filter(r=>byR[r.id]);
+    const rows=lignes.map(r=>{const l=byR[r.id];return`<tr><td><b>${esc(r.libelle||PRM_BASES[r.base])}</b><small>${esc(PRM_BASES[r.base])}${r.base==="motcle"?" : "+esc(r.mots_cles||""):""}</small></td>
+      <td>${l.manuel&&!ro?`<input class="prm-in" data-f="${f.id}" data-r="${r.id}" type="number" step="0.01" min="0" value="${v.saisies&&v.saisies[r.id]!=null?esc(v.saisies[r.id]):""}" placeholder="€ HT">`:fEur(l.base)}
+        <small class="${l.warn?"prm-warn":""}"${l.detail?.length?` title="${esc(l.detail.map(([a,b])=>a+" : "+fEur(b)).join("\n"))}"`:""}>${esc(l.note)}</small></td>
+      <td>${prmPct(r.taux)}${r.seuil!=null&&r.taux_au_dela!=null?`<small>${prmPct(r.taux_au_dela)} au-delà de ${fEur(r.seuil)}${r.mode_palier==="total"?" (sur tout le CA)":" (sur la part au-delà)"}</small>`:""}</td>
+      <td class="num"><b>${fEur2(l.prime)}</b></td><td>${ro?"":`<button class="btn sm" data-er="${r.id}">Modifier</button>`}</td></tr>`}).join("");
+    const verse=v.montant_verse!=null,tot=c?+c.total:0;
+    return`<div class="card prm-card${f.actif?"":" prm-off"}"><div class="prm-h"><div><h3>${esc(f.nom)}${f.actif?"":" <small>(inactive)</small>"}</h3>${f.poste?`<small>${esc(f.poste)}</small>`:""}</div>
+      ${ro?"":`<div class="acts"><button class="btn sm" data-ef="${f.id}">Fiche</button><button class="btn sm" data-ar="${f.id}">${ic("plus","sm")} Règle</button></div>`}</div>
+      ${f.note?`<p class="hint" style="white-space:pre-line;margin:6px 0 10px">${esc(f.note)}</p>`:""}
+      ${!rf.length?`<p class="prm-warn">Règles de prime à définir : ajoute une règle quand elles sont connues.</p>`:
+        !c?`<p class="hint">Calcul en cours : la prime apparaîtra au prochain passage du robot (quelques minutes).</p>`:
+        lignes.length?`<div class="prm-tw"><table class="prm-t"><thead><tr><th>Règle</th><th>Base du mois</th><th>Taux</th><th class="num">Prime</th><th></th></tr></thead><tbody>${rows}</tbody>
+          <tfoot><tr><td colspan="3">Total ${prmML(k)}</td><td class="num">${fEur2(tot)}</td><td></td></tr></tfoot></table></div>`:`<p class="hint">Aucune règle valable sur ce mois.</p>`}
+      ${rf.length&&c&&lignes.length?`<div class="prm-v">${verse?`Versée : <b>${fEur2(v.montant_verse)}</b>${v.verse_le?" le "+fDate(v.verse_le):""}${Math.abs(v.montant_verse-tot)>=.01?` <span class="prm-warn">(le calcul donne aujourd'hui ${fEur2(tot)})</span>`:""}${ro?"":` <button class="btn sm" data-uv="${f.id}">Annuler le versement</button>`}`:
+        (c.statut!=="cours"&&!ro?`<button class="btn pri sm" data-vs="${f.id}" data-mt="${tot.toFixed(2)}">Marquer comme versée (${fEur2(tot)})</button> <small>fige le montant du mois</small>`:"")}</div>`:""}
+    </div>`};
+  const act=fiches.filter(f=>f.actif),ms=[...Array(12)].map((_,i)=>prmShift(k,i-11));
+  const recap=act.length?`<div class="card" style="margin-top:12px"><h3 style="margin:0 0 8px">Primes des 12 derniers mois</h3><div class="prm-tw"><table class="prm-t prm-rec"><thead><tr><th>Personne</th>${ms.map(x=>`<th class="num">${["janv.","févr.","mars","avr.","mai","juin","juil.","août","sept.","oct.","nov.","déc."][+x.slice(5)-1]} ${x.slice(2,4)}</th>`).join("")}<th class="num">Total</th></tr></thead><tbody>
+    ${act.map(f=>{let t=0;return`<tr><td>${esc(f.nom)}</td>${ms.map(x=>{const c=calc[f.id+"|"+x],v=vm[f.id+"|"+x]||{},has=c&&c.lignes&&c.lignes.length,val=v.montant_verse!=null?+v.montant_verse:(c?+c.total:0);if(has)t+=val;
+      return`<td class="num${x===k?" cur":""}">${has?fEur(val)+(v.montant_verse!=null?" ✓":c.statut!=="fini"?"*":""):"—"}</td>`}).join("")}<td class="num"><b>${fEur(t)}</b></td></tr>`}).join("")}
+    </tbody></table></div><p class="hint" style="margin:6px 0 0">✓ versée · * provisoire (mois en cours ou journées à valider)</p></div>`:"";
+  m.innerHTML=topbar("Primes","Réservé à la direction · montants HT · calcul automatique chaque mois d'après le chiffre d'affaires",
+      ro?"":`<button class="btn pri" id="prmAdd">${ic("plus")} Ajouter une personne</button>`)+
+    `<div class="card prm-bar"><button class="btn sm" id="prmPrev" aria-label="Mois précédent">‹</button><b>${prmML(k)}</b><button class="btn sm" id="prmNext" aria-label="Mois suivant" ${k>=TODAY().slice(0,7)?"disabled":""}>›</button>
+      <span class="hint" style="margin:0">${esc(stl)}${maj?` · calculé le ${new Date(maj).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}`:""}${editedAfter?" · modification en attente de recalcul (quelques minutes)":""}</span></div>`+
+    (fiches.length?fiches.map(card).join(""):`<div class="card"><div class="empty">Aucune fiche de prime. Ajoute une personne, puis ses règles.</div></div>`)+recap;
+  $("prmPrev").onclick=()=>{PRM_K=prmShift(k,-1);render()};$("prmNext").onclick=()=>{PRM_K=prmShift(k,1);render()};
+  const mois=async(fid,patch)=>{const cur=vm[fid+"|"+k]||{saisies:{}};
+    const{error}=await S.sb.from("primes_mois").upsert({fiche_id:fid,mois:k,saisies:cur.saisies||{},montant_verse:cur.montant_verse??null,verse_le:cur.verse_le??null,note:cur.note??null,...patch,updated_at:new Date().toISOString()});if(error)throw error};
+  m.querySelectorAll(".prm-in").forEach(x=>x.onchange=async()=>{try{const s={...((vm[x.dataset.f+"|"+k]||{}).saisies||{})};if(x.value==="")delete s[x.dataset.r];else s[x.dataset.r]=+x.value;
+    await mois(+x.dataset.f,{saisies:s});toast("Montant enregistré, prime recalculée dans quelques minutes");render()}catch(e){fail(e)}});
+  m.onclick=async e=>{const b=e.target.closest("button");if(!b||ro)return;
+    try{
+      if(b.id==="prmAdd")return prmFiche({},fiches.length);
+      if(b.dataset.ef)return prmFiche(fiches.find(f=>f.id===+b.dataset.ef));
+      if(b.dataset.ar)return prmRegle({fiche_id:+b.dataset.ar},regles);
+      if(b.dataset.er)return prmRegle(regles.find(r=>r.id===+b.dataset.er),regles);
+      if(b.dataset.vs){await mois(+b.dataset.vs,{montant_verse:+b.dataset.mt,verse_le:TODAY()});toast("Prime marquée versée");return render()}
+      if(b.dataset.uv){if(!confirm("Annuler le versement de ce mois ? Le montant redeviendra celui du calcul automatique."))return;await mois(+b.dataset.uv,{montant_verse:null,verse_le:null});toast("Versement annulé");return render()}
+    }catch(x){fail(x)}};
+};
+async function prmFiche(f,n=0){
+  const res=await modal(f.id?"Modifier la fiche":"Nouvelle personne",`<div class="fgrid">
+    <label class="f">Nom<input name="nom" value="${esc(f.nom||"")}" required></label>
+    <label class="f">Poste<input name="poste" value="${esc(f.poste||"")}"></label>
+    <label class="f full">Note (objectifs, remarques de l'entretien…)<textarea name="note">${esc(f.note||"")}</textarea></label>
+    <label class="f">Ordre d'affichage<input type="number" name="ordre" value="${f.ordre??n}"></label>
+    <label class="f">Statut<select name="actif"><option value="1" ${f.actif!==false?"selected":""}>Active</option><option value="0" ${f.actif===false?"selected":""}>Inactive</option></select></label></div>`,
+    {submit:f.id?"Enregistrer":"Ajouter",danger:f.id?"Supprimer":null});
+  if(!res)return;
+  if(res.action==="danger"){if(!confirm("Supprimer cette fiche, ses règles et ses versements ?"))return;const{error}=await S.sb.from("primes_fiches").delete().eq("id",f.id);if(error)return fail(error);toast("Fiche supprimée");return render()}
+  const D=res.data,row={nom:(D.nom||"").trim(),poste:(D.poste||"").trim()||null,note:(D.note||"").trim()||null,ordre:+D.ordre||0,actif:D.actif==="1",updated_at:new Date().toISOString()};
+  if(!row.nom)return fail("Indique le nom");
+  const{error}=f.id?await S.sb.from("primes_fiches").update(row).eq("id",f.id):await S.sb.from("primes_fiches").insert(row);
+  if(error)return fail(error);toast("Fiche enregistrée");render();
+}
+async function prmRegle(x,regles){
+  const res=await modal(x.id?"Modifier la règle":"Nouvelle règle",`<div class="fgrid">
+    <label class="f full">Libellé<input name="libelle" value="${esc(x.libelle||"")}" placeholder="ex. CA des activités nocturnes"></label>
+    <label class="f full">Base de calcul<select name="base">${opt(PRM_BASES,x.base||"total")}</select></label>
+    <label class="f full">Mots-clés (seulement pour « ventes de caisse contenant des mots-clés », séparés par des virgules)<input name="mots_cles" value="${esc(x.mots_cles||"")}" placeholder="ex. bouh, noel, nocturne"></label>
+    <label class="f">Taux (%)<input type="number" step="0.01" name="taux" value="${x.taux??""}" required></label>
+    <label class="f">Palier facultatif (€ HT)<input type="number" step="1" name="seuil" value="${x.seuil??""}" placeholder="ex. 5000"></label>
+    <label class="f">Taux au-delà du palier (%)<input type="number" step="0.01" name="taux_au_dela" value="${x.taux_au_dela??""}"></label>
+    <label class="f">Le taux au-delà s'applique<select name="mode_palier">${opt({tranches:"à la part au-delà du palier",total:"à tout le CA du mois"},x.mode_palier||"tranches")}</select></label>
+    <label class="f">Valable à partir du<input type="date" name="debut" value="${x.debut||""}"></label>
+    <label class="f">Jusqu'au (vide = sans fin)<input type="date" name="fin" value="${x.fin||""}"></label>
+    <p class="hint full" style="margin:0">Pour changer un taux sans toucher aux mois passés : mets une date de fin à cette règle et crées-en une nouvelle à partir du mois suivant.</p></div>`,
+    {submit:x.id?"Enregistrer":"Ajouter",danger:x.id?"Supprimer":null});
+  if(!res)return;
+  if(res.action==="danger"){if(!confirm("Supprimer cette règle ?"))return;const{error}=await S.sb.from("primes_regles").delete().eq("id",x.id);if(error)return fail(error);toast("Règle supprimée");return render()}
+  const D=res.data,n=v=>v===""||v==null?null:+v;
+  const row={fiche_id:x.fiche_id,libelle:(D.libelle||"").trim(),base:D.base,mots_cles:(D.mots_cles||"").trim()||null,taux:+D.taux||0,seuil:n(D.seuil),taux_au_dela:n(D.taux_au_dela),
+    mode_palier:D.mode_palier,debut:D.debut||null,fin:D.fin||null,updated_at:new Date().toISOString()};
+  const{error}=x.id?await S.sb.from("primes_regles").update(row).eq("id",x.id):await S.sb.from("primes_regles").insert({...row,ordre:regles.filter(y=>y.fiche_id===x.fiche_id).length});
+  if(error)return fail(error);toast("Règle enregistrée, prime recalculée dans quelques minutes");render();
 }
 
 /* ═════════ AUJOURD'HUI ═════════ */
