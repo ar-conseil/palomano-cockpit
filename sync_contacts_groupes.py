@@ -17,7 +17,8 @@ sauf avec --force. --essai : lit tout, n'écrit rien, n'affiche que des nombres 
 
 Qweekle (session du back-office, voir sync_commandes.py) :
   GET /api/clients?page=N               fiches clients (50 par page) : email, phone, address, zip, city…
-  GET /api/sellings/sales?page=N        ventes, de la plus récente à la plus ancienne ; « invoice » :
+  GET /api/clients/{id}                 une fiche ; ?filter[type]=… filtre par type de client
+  GET /api/sellings/sales?sort=-created_at&page=N   ventes, les plus récentes d'abord ; « invoice » :
                                         number (…AAAAMMJJ-NNNNNN), client_id, buyer_* (adresse facturée)
 Variables : QWEEKLE_EMAIL, QWEEKLE_PASSWORD, SUPABASE_URL, SUPABASE_SERVICE_KEY.
 """
@@ -108,14 +109,17 @@ def main():
     q = sc.Qweekle()
     q.login()
 
-    # 1. Fiches clients (toutes : le filtre par type de Qweekle n'est pas fiable)
+    # 1. Fiches clients de type groupe (filtre par type ; la pagination de Qweekle ne s'arrête pas
+    #    d'elle-même : on s'arrête quand une page n'apporte plus de fiche nouvelle)
     clients = {}
-    for page in range(1, 1000):
-        d = q.api("/api/clients", [("page", page)]).get("data") or []
-        for c in d:
-            clients[c["id"]] = c
-        if len(d) < 50:
-            break
+    for typ in sorted(GROUPES):
+        for page in range(1, 80):
+            d = q.api("/api/clients", [("filter[type]", typ), ("page", page)]).get("data") or []
+            neuves = [c for c in d if c.get("id") and c["id"] not in clients]
+            for c in neuves:
+                clients[c["id"]] = c
+            if len(d) < 50 or not neuves:
+                break
 
     # 2. Factures du suivi retrouvées dans les ventes Qweekle (n° identique) → fiche client certaine
     cherche = {}
@@ -131,7 +135,7 @@ def main():
     for page in range(1, MAX_PAGES_VENTES + 1):
         if not cherche:
             break
-        d = q.api("/api/sellings/sales", [("page", page)]).get("data") or []
+        d = q.api("/api/sellings/sales", [("sort", "-created_at"), ("page", page)]).get("data") or []
         pages = page
         for s in d:
             inv = s.get("invoice")
@@ -173,8 +177,8 @@ def main():
         c = clients.get(cid) if cid else None
         if not c and cid:
             try:
-                c = (q.api(f"/api/clients/{urllib.parse.quote(cid)}") or {})
-                c = c.get("client") or c.get("data") or c
+                c = q.api(f"/api/clients/{urllib.parse.quote(cid)}") or {}
+                c = c if c.get("id") else (c.get("client") or c.get("data") or None)
             except Exception:
                 c = None
         if not c:
