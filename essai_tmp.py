@@ -1,24 +1,17 @@
-import re, sync_commandes as sc
+import sync_commandes as sc
 q = sc.Qweekle(); q.login()
-for prm in [[], [("sort", "-created_at")], [("sort", "created_at")], [("order", "desc")], [("sort", "-id")]]:
-    try:
-        d = q.api("/api/sellings/sales", prm + [("page", 1)]).get("data") or []
-        ds = sorted(s["created_at"][:10] for s in d if s.get("created_at"))
-        print("ventes", prm, len(d), ds[0] if ds else "", ds[-1] if ds else "")
-    except Exception as e:
-        print("ventes", prm, e)
-rows = sc.sb("factures_groupes?select=organisme", prefer="")
-mots = [w for w in re.findall(r"[A-Za-zÀ-ÿ]{6,}", " ".join(r["organisme"] for r in rows))][:3]
-for w in mots:
-    for k in ["search", "q", "filter[q]", "filter[name]", "filter[society]", "filter[lastname]"]:
-        try:
-            d = q.api("/api/clients", [(k, w), ("page", 1)]).get("data") or []
-            ok = sum(1 for c in d if w.lower() in " ".join(str(c.get(x) or "") for x in ("society", "firstname", "lastname", "email")).lower())
-            print("clients", k, "->", len(d), "dont contenant le mot:", ok)
-        except Exception as e:
-            print("clients", k, e)
-    break
-r = q.api("/api/clients", [("page", 1)])
-print("meta clients:", r.get("metadata"))
-for k in ["per_page", "perPage", "limit"]:
-    print(k, len(q.api("/api/clients", [("page", 1), (k, 500)]).get("data") or []))
+for t in ["collectivite-alsh", "ecole-enseignement"]:
+    tot, bons, pages = 0, 0, 0
+    for p in range(1, 30):
+        d = q.api("/api/clients", [("filter[type]", t), ("page", p)]).get("data") or []
+        tot += len(d); bons += sum(1 for c in d if c.get("type") == t); pages = p
+        if len(d) < 50:
+            break
+    print("type", t, "pages", pages, "lignes", tot, "du bon type", bons)
+d = q.api("/api/clients", [("page", 1)]).get("data") or []
+cid = d[0]["id"]
+try:
+    r = q.api(f"/api/clients/{cid}")
+    print("fiche seule:", list(r.keys())[:10] if isinstance(r, dict) else type(r).__name__)
+except Exception as e:
+    print("fiche seule ->", e)

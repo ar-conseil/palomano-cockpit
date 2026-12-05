@@ -72,11 +72,13 @@ def sb_state(key, ok, msg):
 
 
 def deja_fait_aujourdhui():
+    """Lecture longue : une fois par jour, le soir ou la nuit (21 h - 7 h), sauf si jamais réussie."""
     r = sc.sb("sync_state?key=eq.contacts_groupes&select=ok,synced_at", prefer="") or []
     if not r or not r[0].get("ok"):
         return False
     last = dt.datetime.fromisoformat(r[0]["synced_at"].replace("Z", "+00:00"))
-    return dt.datetime.now(dt.timezone.utc) - last < dt.timedelta(hours=20)
+    h = dt.datetime.now(sc.PARIS).hour
+    return dt.datetime.now(dt.timezone.utc) - last < dt.timedelta(hours=20) or 7 <= h < 21
 
 
 def score(a, b):

@@ -88,6 +88,24 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python rodolph_groupes.py || echo "::warning::Rodolph (écoles et centres) en échec"
 
+      - name: Coordonnées des écoles et centres lues dans Qweekle (une fois par jour)
+        env:
+          QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
+          QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        timeout-minutes: 15
+        run: python sync_contacts_groupes.py || echo "::warning::Coordonnées écoles/centres en échec"
+
+      - name: Relances des impayés écoles et centres (bouton du site, et automatiques si activées)
+        env:
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
+          MS_TOKEN_DIR: .ms_token
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python relances_groupes.py || echo "::warning::Relances écoles/centres en échec"
+
       - name: Lire les commandes Qweekle des anniversaires (options, total, acompte, reste à payer)
         env:
           QWEEKLE_EMAIL: ${{ secrets.QWEEKLE_EMAIL }}
