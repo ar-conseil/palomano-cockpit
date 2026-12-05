@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
-"""Essai en lecture seule : retrouver les factures écoles/centres dans les ventes Qweekle.
-N'affiche QUE des formes (chiffres → 9), des noms de champs et des nombres : aucune valeur."""
+"""Essai en lecture seule : retrouver une facture Qweekle par son n°. Nombres seulement."""
 import re
-from collections import Counter
 import sync_commandes as sc
-
-
-def forme(s):
-    return re.sub(r"[A-Za-z]", "A", re.sub(r"\d", "9", s or ""))
 
 
 def digits(s):
@@ -16,31 +10,24 @@ def digits(s):
 
 q = sc.Qweekle()
 q.login()
-suivi = {digits(x["numero"]) for x in sc.sb("factures_groupes?select=numero", prefer="")}
-for prm in [[], [("filter[deferred]", "true")], [("filter[has_invoice]", "true")], [("filter[invoiced]", "true")]]:
+rows = sc.sb("factures_groupes?select=numero,date_facture&order=date_facture.desc", prefer="")
+ex = next(x for x in rows if len(digits(x["numero"])) == 14)
+num, d = digits(ex["numero"]), ex["date_facture"]
+fmt = f"{num[:8]}-{num[8:]}"
+tests = [("search", fmt), ("search", num), ("filter[search]", fmt), ("q", fmt), ("filter[number]", fmt), ("filter[invoice.number]", fmt),
+         ("filter[created_between]", f"{d}T00:00:00"), ("filter[created_at_between]", f"{d}T00:00:00"),
+         ("filter[date_between]", f"{d}T00:00:00"), ("filter[created_at]", d), ("date_start", d)]
+base = len(q.api("/api/sellings/sales", [("page", 1)]).get("data") or [])
+for k, v in tests:
     try:
-        r = q.api("/api/sellings/sales", prm + [("page", 1)])
-        d = r.get("data") or []
-        print(prm, "->", len(d), "avec facture:", sum(1 for s in d if s.get("invoice")), "différées:", sum(1 for s in d if s.get("deferred")),
-              "meta:", r.get("metadata"))
+        dd = q.api("/api/sellings/sales", [(k, v), ("page", 1)]).get("data") or []
+        hit = sum(1 for s in dd if isinstance(s.get("invoice"), dict) and digits(s["invoice"].get("number")).endswith(num))
+        print(k, "->", len(dd), "lignes, dont la facture cherchée:", hit)
     except Exception as e:
-        print(prm, "->", e)
-found, inv_keys, formes, n = set(), None, Counter(), 0
-for page in range(1, 120):
-    d = q.api("/api/sellings/sales", [("page", page)]).get("data") or []
-    n += len(d)
-    for s in d:
-        cand = [str(s.get("number") or "")]
-        inv = s.get("invoice")
-        if isinstance(inv, dict):
-            inv_keys = inv_keys or sorted(inv.keys())
-            cand += [str(v) for k, v in inv.items() if isinstance(v, (str, int)) and re.search(r"num|ref|code", k)]
-        for c in cand:
-            formes[forme(c)] += 1
-            if digits(c) in suivi:
-                found.add(digits(c))
-    if len(d) < 30:
-        break
-print("ventes lues:", n, "| champs facture:", inv_keys)
-print("formes des n° de vente/facture:", formes.most_common(6))
-print("n° du suivi retrouvés dans Qweekle:", len(found), "/", len(suivi))
+        print(k, "->", e)
+for p in ["/api/sellings/invoices/search", "/api/sellings/sales/invoices", "/api/invoicing/invoices", "/api/sellings/invoice"]:
+    try:
+        r = q.api(p, [("page", 1)])
+        print(p, "OK", list(r.keys()) if isinstance(r, dict) else "-")
+    except Exception as e:
+        print(p, "->", e)
