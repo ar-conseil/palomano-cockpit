@@ -106,7 +106,7 @@ def main():
     try:
         reg = (sb("relances_reglages?id=eq.1&select=*", prefer="") or [{}])[0]
     except urllib.error.HTTPError:
-        return print("Relances écoles/centres : tables absentes (schema_v47.sql pas encore exécuté), ignoré")
+        return print("Relances écoles/centres : tables absentes (schema_v48.sql pas encore exécuté), ignoré")
     now = dt.datetime.now(PARIS)
     today = now.date()
     factures = {f["numero"]: f for f in sb("factures_groupes?select=numero,organisme,date_facture,montant_ttc,statut,"

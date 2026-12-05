@@ -99,7 +99,7 @@ def main():
         contacts = {c["organisme"]: c for c in (sc.sb("contacts_groupes?select=*", prefer="") or [])}
     except Exception:
         if not ESSAI:
-            raise RuntimeError("table contacts_groupes absente (exécuter equipe/schema_v47.sql dans Supabase)")
+            raise RuntimeError("table contacts_groupes absente (exécuter equipe/schema_v48.sql dans Supabase)")
         contacts = {}
     orgs = {}
     for f in factures:

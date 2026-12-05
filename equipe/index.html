@@ -991,7 +991,7 @@ const NAV=[
   {h:"Réservations"},
   {t:"anniv",l:"Anniversaires",i:"cake"},{t:"annivplan",l:"Planning anniversaires",i:"cal"},{t:"centres",l:"Centres de loisirs",i:"tent"},{t:"ecoles",l:"Écoles",i:"school"},{t:"privat",l:"Privatisations",i:"star"},
   {h:"Équipe"},
-  {t:"demandes",l:"Demandes",i:"inbox",b:"bDem"},{t:"factu",l:"Facturation",i:"euro",b:"bFac",mgr:true},{t:"heures",l:"Heures",i:"clock",mgr:true},{t:"saisie",l:"Saisie du jour",i:"euro",saisie:true,b:"bSaisie"},{t:"codes",l:"Codes et accès",i:"key",codes:true},{t:"primes",l:"Primes",i:"euro",dir:true},{t:"reglages",l:"Réglages",i:"gear",b:"bReg",mgr:true},
+  {t:"demandes",l:"Demandes",i:"inbox",b:"bDem"},{t:"factu",l:"Facturation",i:"euro",b:"bFac",mgr:true},{t:"heures",l:"Heures",i:"clock",mgr:true},{t:"saisie",l:"Saisie du jour",i:"euro",saisie:true,b:"bSaisie"},{t:"codes",l:"Codes et accès",i:"key",codes:true},{t:"primes",l:"Primes",i:"euro",dir:true},{t:"hsup",l:"Heures sup.",i:"clock",dir:true},{t:"reglages",l:"Réglages",i:"gear",b:"bReg",mgr:true},
   {h:"Objectifs"},
   {t:"objectifs",l:"Objectifs",i:"target"},{t:"colorhisto",l:"Colorhisto",i:"palette",ch:true},{t:"chiffres",l:"Mes chiffres",i:"chart",mgr:true},
 ];
@@ -2814,9 +2814,9 @@ const COMPTEUR_DEBUT="2026-11-02";   // compteur démarré au 1er novembre 2026 
 const AJ_TYPE={depart:["🏁","Solde de départ"],paye:["💶","Heures payées sur la paie"],recup:["🌿","Récupération accordée"],correction:["✏️","Correction"]};
 const sgnDur=h=>Math.abs(h)<1/120?"0 h 00":(h>0?"+":"−")+fDur(Math.abs(h));
 const solCol=h=>Math.abs(h)<.25?"var(--muted)":h>0?"var(--rouge-f)":"var(--bleu-f)";
-async function compteurData(){
+async function compteurData(pick){
   const wNow=monday(TODAY());
-  const team=S.people.filter(p=>p.active&&p.role&&(p.contrat_h||p.apprenti));
+  const team=S.people.filter(pick||(p=>p.active&&p.role&&(p.contrat_h||p.apprenti)));
   const[{data:aj,error:e1},{data:pls}]=await Promise.all([
     S.sb.from("compteur_ajust").select("*").order("day"),
     S.sb.from("plannings").select("week_start,status").order("week_start")]);
@@ -2870,8 +2870,11 @@ async function compteurView(m,segHtml){
           <span class="opt" style="display:flex;align-items:center;gap:3px;height:34px">${last.length?last.map(d=>`<i title="Semaine du ${fShort(d.w)} : ${sgnDur(d.delta)}" style="display:block;width:12px;border-radius:3px;height:${4+Math.abs(d.delta)/mx*26}px;background:${d.delta>=0?"var(--rouge)":"var(--bleu)"};align-self:${d.delta>=0?"flex-end":"flex-start"}"></i>`).join(""):`<span style="color:var(--muted);font-size:12.5px">aucune semaine terminée</span>`}</span></div>`}).join("")||`<div class="empty">Aucun salarié avec un contrat renseigné (Réglages › Équipe).</div>`}
     </div>
     <p class="hint" style="margin:12px 8px 0">Chaque semaine terminée (lundi → dimanche) : heures faites − contrat. Heures faites = heures pointées retenues pour la paie, ou à défaut celles du planning (pause déduite). Les absences du planning et les congés acceptés comptent comme faits ; une récupération acceptée consomme le compteur. <b style="color:var(--rouge-f)">+</b> = heures sup. à récupérer ou à payer · <b style="color:var(--bleu-f)">−</b> = heures à rattraper. Cliquez sur une personne pour le détail, un solde de départ ou des heures payées.</p>`;
-  m.querySelectorAll("[data-cuid]").forEach(el=>el.onclick=async()=>{
-    const r=rows.find(x=>x.p.id===el.dataset.cuid),det=r.det.filter(d=>!d.skip).slice().reverse();
+  m.querySelectorAll("[data-cuid]").forEach(el=>el.onclick=()=>compteurModal(rows.find(x=>x.p.id===el.dataset.cuid)));
+}
+// Détail du compteur d'une personne + ajout d'un mouvement (solde de départ, heures payées, récupération, correction)
+async function compteurModal(r){
+    const det=r.det.filter(d=>!d.skip).slice().reverse();
     const res=await modal(`Compteur de ${r.p.full_name}`,`<div style="display:flex;gap:18px;align-items:baseline;margin-bottom:6px"><b style="font-size:26px;color:${solCol(r.sol)}">${sgnDur(r.sol)}</b><span style="color:var(--ink-2)">${r.sol>=.25?"heures sup. à récupérer ou à payer":r.sol<=-.25?"heures à rattraper":"compteur à jour"} · contrat ${fNum(r.c,1)} h</span></div>
       <div class="list">${det.map(d=>`<div class="row"><div class="tx"><b>Semaine du ${fShort(d.w)}${d.cur?" · en cours (prévu)":""}</b><small>${d.src?`${fDur(d.fait)} ${d.src==="pointé"?"pointées":"au planning"}`:"pas d'heures"}${d.absH?` · absences ${fDur(d.absH)}`:""}${d.cg?` · congés ${d.cg} j (${fDur(d.congeH)})`:""}${d.rc?` · récup ${d.rc} j`:""} − contrat ${fDur(r.c)}</small></div><b style="color:${solCol(d.delta)};white-space:nowrap">${sgnDur(d.delta)}</b></div>`).join("")}
         ${r.adj.slice().reverse().map(x=>`<div class="row"><div class="tx"><b>${(AJ_TYPE[x.type]||AJ_TYPE.correction).join(" ")}</b><small>${fDate(x.day)}${x.motif?" · "+esc(x.motif):""}${x.by_user?" · par "+esc(firstName(x.by_user)):""}</small></div><b style="color:${solCol(+x.heures)};white-space:nowrap">${sgnDur(+x.heures)}</b><button type="submit" class="btn sm ghost" value="del:${x.id}" formnovalidate aria-label="Supprimer">✕</button></div>`).join("")}
@@ -2892,8 +2895,71 @@ async function compteurView(m,segHtml){
     if(t==="paye"||t==="recup")h=-Math.abs(h);
     if(!h)return fail("Le nombre d'heures ne peut pas être nul");
     const{error}=await S.sb.from("compteur_ajust").insert({user_id:r.p.id,day:res.data.day||TODAY(),type:t,heures:Math.round(h*100)/100,motif:(res.data.motif||"").trim()});
-    if(error)return fail(error);toast(`${AJ_TYPE[t][1]} : ${sgnDur(h)}`);render()});
+    if(error)return fail(error);toast(`${AJ_TYPE[t][1]} : ${sgnDur(h)}`);render();
 }
+
+/* ═════════ HEURES SUP. (direction seulement) ═════════
+   Vue dédiée du compteur d'heures pour les personnes que la direction choisit (profiles.suivi_hsup, schema_v47) :
+   aucun nom dans le code. Mêmes calculs que le compteur (heures pointées, sinon planning publié ; absences et
+   congés comptés comme faits ; ajustements de la direction). Semaines civiles rattachées au mois de leur dimanche,
+   comme l'export pour la paie. Temps plein : +25 % de la 36e à la 43e h, +50 % au-delà ; temps partiel : h. complémentaires. */
+let HS_K=null;
+VIEWS.hsup=async m=>{
+  const T="Heures sup.";
+  if(!isDirection())return m.innerHTML=topbar(T)+`<div class="card"><div class="empty">Réservé à la direction.</div></div>`;
+  await loadPeople();
+  if(S.people.length&&!("suivi_hsup" in S.people[0]))return m.innerHTML=topbar(T)+`<div class="card"><div class="empty">L'onglet n'est pas encore installé : la direction doit exécuter <b>schema_v47.sql</b> dans Supabase.</div></div>`;
+  const ro=!!S.real,mNow=TODAY().slice(0,7),m0=COMPTEUR_DEBUT.slice(0,7);
+  let k=HS_K||(HS_K=mNow);if(k<m0)k=HS_K=m0;
+  // par défaut : tous les salariés avec un contrat (comme le compteur) ; sinon les personnes cochées par la direction
+  const marked=S.people.some(p=>p.active&&p.suivi_hsup),pick=marked?(p=>p.active&&p.suivi_hsup):(p=>p.active&&p.role&&(p.contrat_h||p.apprenti));
+  const pickBtn=ro?"":`<button class="btn sm" id="hsPick">${ic("users")} Choisir les personnes</button>`;
+  const sub=`Heures sup. de l'équipe${marked?" (personnes choisies)":""} · depuis la semaine du ${parse(COMPTEUR_DEBUT).toLocaleDateString("fr-FR",{day:"numeric",month:"long"})}`;
+  const pickOn=()=>{const b=$("hsPick");if(!b)return;b.onclick=async()=>{
+    const list=S.people.filter(p=>p.active&&p.role);
+    const res=await modal("Personnes suivies",`<p class="hint" style="margin:0 0 10px">Par défaut, l'onglet montre tous les salariés qui ont un contrat. Cochez des personnes pour n'afficher qu'elles (tout décocher = revenir à toute l'équipe). Le calcul suit leur contrat (Réglages › Équipe), leurs pointages ou, à défaut, le planning publié.</p>
+      <div class="ch-pick" style="display:grid;gap:6px">${list.map(p=>`<label><input type="checkbox" name="u_${p.id}" ${p.suivi_hsup?"checked":""}><b style="background:${esc(p.color||"#c1daf3")}">${esc((p.full_name||"?")[0])}</b><span>${esc(p.full_name)} <small style="color:var(--muted)">· ${p.contrat_h||p.apprenti?contratLabel(p):"contrat non renseigné"}</small></span></label>`).join("")}</div>`);
+    if(!res)return;
+    const chg=list.filter(p=>!!res.data["u_"+p.id]!==!!p.suivi_hsup);
+    const out=await Promise.all(chg.map(p=>S.sb.from("profiles").update({suivi_hsup:!!res.data["u_"+p.id]}).eq("id",p.id)));
+    const e=out.find(x=>x.error);if(e)return fail(e.error);
+    toast(chg.length?"Personnes suivies enregistrées":"Aucun changement");render()}};
+  if(!S.people.some(pick)){m.innerHTML=topbar(T,sub,pickBtn)+`<div class="card"><div class="empty">Aucun salarié avec un contrat renseigné (Réglages › Équipe).</div></div>`;return pickOn()}
+  let D;try{D=await compteurData(pick)}catch(e){
+    if(/compteur_ajust/.test(e.message||""))return m.innerHTML=topbar(T)+`<div class="card empty">Le compteur n'est pas encore installé : exécuter <b>schema_v34.sql</b> dans Supabase.</div>`;return fail(e)}
+  const rows=D.rows,inM=(d,mk)=>addDays(d.w,6).slice(0,7)===mk;
+  const months=[];for(let x=m0;x<=mNow;x=prmShift(x,1))months.push(x);
+  // heures faites au-delà du contrat (les heures prévues au contrat, même au-delà de 35 h, sont déjà payées chaque mois)
+  const sp=(r,d)=>{const c=r.c,b=Math.max(c,35);return c>=35?{hs25:Math.min(Math.max(d.fait-b,0),Math.max(43-b,0)),hs50:Math.max(d.fait-Math.max(43,c),0),hc:0}:{hs25:0,hs50:0,hc:Math.max(d.fait-c,0)}};
+  const agg=(r,mk)=>{const ws=r.det.filter(d=>!d.skip&&inM(d,mk)),s=f=>ws.reduce((t,d)=>t+f(d),0);
+    return{n:ws.length,cur:ws.some(d=>d.cur),fait:s(d=>d.fait),abs:s(d=>d.absH+d.congeH),delta:s(d=>d.delta),hs25:s(d=>sp(r,d).hs25),hs50:s(d=>sp(r,d).hs50),hc:s(d=>sp(r,d).hc)}};
+  const A=new Map(rows.map(r=>[r.p.id,agg(r,k)])),plus=rows.filter(r=>r.sol>=.25),moins=rows.filter(r=>r.sol<=-.25);
+  const hsM=rows.reduce((t,r)=>{const x=A.get(r.p.id);return t+x.hs25+x.hs50+x.hc},0);
+  const noC=r=>!r.p.contrat_h&&!r.p.apprenti,h0=h=>h>=1/120?fDur(h):"—";
+  const ml=prmML(k).toLowerCase();
+  m.innerHTML=topbar(T,sub,pickBtn)+
+    `<div class="grid g4">
+      <div class="stat"><div class="tile-ic" style="background:var(--rouge-c);color:var(--rouge-f)">${ic("clock")}</div><div><b>${sgnDur(plus.reduce((t,r)=>t+r.sol,0))}</b><span>à récupérer ou à payer (${plus.length} pers.)</span></div></div>
+      <div class="stat"><div class="tile-ic" style="background:var(--jaune-c);color:#c99a2e">${ic("cal")}</div><div><b>${h0(hsM)}</b><span>heures sup. en ${ml}${k===mNow?" (à ce jour)":""}</span></div></div>
+      <div class="stat"><div class="tile-ic" style="background:var(--bleu-c);color:var(--bleu-f)">${ic("clock")}</div><div><b>${sgnDur(moins.reduce((t,r)=>t+r.sol,0))}</b><span>heures à rattraper (${moins.length} pers.)</span></div></div>
+      <div class="stat"><div class="tile-ic" style="background:var(--vert-c);color:#9aab55">${ic("users")}</div><div><b>${rows.length}</b><span>salariés suivis</span></div></div>
+    </div>
+    <div class="card prm-bar" style="margin-top:18px"><button class="btn sm" id="hsPrev" aria-label="Mois précédent" ${k<=m0?"disabled":""}>‹</button><b>${prmML(k)}</b><button class="btn sm" id="hsNext" aria-label="Mois suivant" ${k>=mNow?"disabled":""}>›</button>
+      <small style="color:var(--muted)">${k===mNow?"Mois en cours : la semaine en cours est comptée d'après le planning":"Semaines rattachées au mois de leur dimanche"}</small></div>
+    <div class="card prm-tw"><table class="prm-t"><thead><tr><th>Personne</th><th class="num">Heures faites</th><th class="num">H. sup. +25 %</th><th class="num">H. sup. +50 %</th><th class="num">H. compl.</th><th class="num">Écart du mois</th><th class="num">Compteur total</th></tr></thead><tbody>
+      ${rows.map(r=>{const x=A.get(r.p.id);return`<tr class="click" data-hsid="${r.p.id}" style="cursor:pointer"><td><div style="display:flex;gap:10px;align-items:center">${avatar(r.p,32)}<div><b>${esc(r.p.full_name)}</b><small${noC(r)?' class="prm-warn"':""}>${noC(r)?"Contrat non renseigné : 35 h par défaut (Réglages › Équipe)":contratLabel(r.p)}</small></div></div></td>
+        <td class="num">${x.n?fDur(x.fait):"—"}${x.abs>=1/120?`<small>dont absences et congés ${fDur(x.abs)}</small>`:""}</td><td class="num">${h0(x.hs25)}</td><td class="num">${h0(x.hs50)}</td><td class="num">${h0(x.hc)}</td>
+        <td class="num" style="font-weight:700;color:${solCol(x.delta)}">${x.n?sgnDur(x.delta):"—"}${x.cur?"<small>prévu</small>":""}</td>
+        <td class="num" style="font-weight:800;color:${solCol(r.sol)}">${sgnDur(r.sol)}<small>${r.sol>=.25?"à récupérer ou à payer":r.sol<=-.25?"à rattraper":"à jour"}</small></td></tr>`}).join("")}
+    </tbody></table></div>
+    <div class="card prm-tw" style="margin-top:12px"><h3 style="margin:0 0 8px">Mois par mois</h3><table class="prm-t prm-rec"><thead><tr><th>Personne</th>${months.map(x=>`<th class="num${x===k?" cur":""}">${prmML(x)}</th>`).join("")}</tr></thead><tbody>
+      ${rows.map(r=>`<tr><td><b>${esc(r.p.full_name)}</b></td>${months.map(x=>{const a=agg(r,x),hs=a.hs25+a.hs50+a.hc;return`<td class="num${x===k?" cur":""}"><b style="color:${solCol(a.delta)}">${a.n?sgnDur(a.delta):"—"}</b>${hs>=1/120?`<small>dont ${fDur(hs)} h. sup.</small>`:""}</td>`}).join("")}</tr>`).join("")}
+    </tbody></table></div>
+    <p class="hint" style="margin:12px 8px 0">Écart = heures faites + absences et congés − contrat, semaine par semaine. Heures faites = heures pointées retenues pour la paie, ou à défaut le planning publié (pause déduite). Compteur total = toutes les semaines terminées depuis le début, plus les ajustements (solde de départ, heures payées, récupération). Cliquez sur une personne pour le détail ou pour enregistrer des heures payées ou récupérées. Colonnes H. sup. : heures faites au-delà du contrat (+25 % jusqu'à la 43e h, +50 % au-delà ; H. compl. pour un temps partiel), à confirmer par la gestionnaire de paie.</p>`;
+  $("hsPrev").onclick=()=>{HS_K=prmShift(k,-1);render()};$("hsNext").onclick=()=>{HS_K=prmShift(k,1);render()};
+  m.querySelectorAll("[data-hsid]").forEach(el=>el.onclick=()=>compteurModal(rows.find(x=>x.p.id===el.dataset.hsid)));
+  pickOn();
+};
 
 VIEWS.heures=async m=>{
   await loadPeople();
