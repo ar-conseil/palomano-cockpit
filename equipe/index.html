@@ -2909,19 +2909,20 @@ VIEWS.hsup=async m=>{
   if(S.people.length&&!("suivi_hsup" in S.people[0]))return m.innerHTML=topbar(T)+`<div class="card"><div class="empty">L'onglet n'est pas encore installé : la direction doit exécuter <b>schema_v47.sql</b> dans Supabase.</div></div>`;
   const ro=!!S.real,mNow=TODAY().slice(0,7),m0=COMPTEUR_DEBUT.slice(0,7);
   let k=HS_K||(HS_K=mNow);if(k<m0)k=HS_K=m0;
-  const pick=p=>p.active&&p.suivi_hsup;
+  // par défaut : tous les salariés avec un contrat (comme le compteur) ; sinon les personnes cochées par la direction
+  const marked=S.people.some(p=>p.active&&p.suivi_hsup),pick=marked?(p=>p.active&&p.suivi_hsup):(p=>p.active&&p.role&&(p.contrat_h||p.apprenti));
   const pickBtn=ro?"":`<button class="btn sm" id="hsPick">${ic("users")} Choisir les personnes</button>`;
-  const sub=`Compteur d'heures des personnes suivies · depuis la semaine du ${parse(COMPTEUR_DEBUT).toLocaleDateString("fr-FR",{day:"numeric",month:"long"})}`;
+  const sub=`Heures sup. de l'équipe${marked?" (personnes choisies)":""} · depuis la semaine du ${parse(COMPTEUR_DEBUT).toLocaleDateString("fr-FR",{day:"numeric",month:"long"})}`;
   const pickOn=()=>{const b=$("hsPick");if(!b)return;b.onclick=async()=>{
     const list=S.people.filter(p=>p.active&&p.role);
-    const res=await modal("Personnes suivies",`<p class="hint" style="margin:0 0 10px">Cochez les personnes dont les heures sup. s'affichent ici. Le calcul suit leur contrat (Réglages › Équipe), leurs pointages ou, à défaut, le planning publié.</p>
+    const res=await modal("Personnes suivies",`<p class="hint" style="margin:0 0 10px">Par défaut, l'onglet montre tous les salariés qui ont un contrat. Cochez des personnes pour n'afficher qu'elles (tout décocher = revenir à toute l'équipe). Le calcul suit leur contrat (Réglages › Équipe), leurs pointages ou, à défaut, le planning publié.</p>
       <div class="ch-pick" style="display:grid;gap:6px">${list.map(p=>`<label><input type="checkbox" name="u_${p.id}" ${p.suivi_hsup?"checked":""}><b style="background:${esc(p.color||"#c1daf3")}">${esc((p.full_name||"?")[0])}</b><span>${esc(p.full_name)} <small style="color:var(--muted)">· ${p.contrat_h||p.apprenti?contratLabel(p):"contrat non renseigné"}</small></span></label>`).join("")}</div>`);
     if(!res)return;
     const chg=list.filter(p=>!!res.data["u_"+p.id]!==!!p.suivi_hsup);
     const out=await Promise.all(chg.map(p=>S.sb.from("profiles").update({suivi_hsup:!!res.data["u_"+p.id]}).eq("id",p.id)));
     const e=out.find(x=>x.error);if(e)return fail(e.error);
     toast(chg.length?"Personnes suivies enregistrées":"Aucun changement");render()}};
-  if(!S.people.some(pick)){m.innerHTML=topbar(T,sub,pickBtn)+`<div class="card"><div class="empty">Aucune personne suivie pour l'instant : cliquez sur « Choisir les personnes ».</div></div>`;return pickOn()}
+  if(!S.people.some(pick)){m.innerHTML=topbar(T,sub,pickBtn)+`<div class="card"><div class="empty">Aucun salarié avec un contrat renseigné (Réglages › Équipe).</div></div>`;return pickOn()}
   let D;try{D=await compteurData(pick)}catch(e){
     if(/compteur_ajust/.test(e.message||""))return m.innerHTML=topbar(T)+`<div class="card empty">Le compteur n'est pas encore installé : exécuter <b>schema_v34.sql</b> dans Supabase.</div>`;return fail(e)}
   const rows=D.rows,inM=(d,mk)=>addDays(d.w,6).slice(0,7)===mk;
@@ -2939,7 +2940,7 @@ VIEWS.hsup=async m=>{
       <div class="stat"><div class="tile-ic" style="background:var(--rouge-c);color:var(--rouge-f)">${ic("clock")}</div><div><b>${sgnDur(plus.reduce((t,r)=>t+r.sol,0))}</b><span>à récupérer ou à payer (${plus.length} pers.)</span></div></div>
       <div class="stat"><div class="tile-ic" style="background:var(--jaune-c);color:#c99a2e">${ic("cal")}</div><div><b>${h0(hsM)}</b><span>heures sup. en ${ml}${k===mNow?" (à ce jour)":""}</span></div></div>
       <div class="stat"><div class="tile-ic" style="background:var(--bleu-c);color:var(--bleu-f)">${ic("clock")}</div><div><b>${sgnDur(moins.reduce((t,r)=>t+r.sol,0))}</b><span>heures à rattraper (${moins.length} pers.)</span></div></div>
-      <div class="stat"><div class="tile-ic" style="background:var(--vert-c);color:#9aab55">${ic("users")}</div><div><b>${rows.length}</b><span>personnes suivies</span></div></div>
+      <div class="stat"><div class="tile-ic" style="background:var(--vert-c);color:#9aab55">${ic("users")}</div><div><b>${rows.length}</b><span>salariés suivis</span></div></div>
     </div>
     <div class="card prm-bar" style="margin-top:18px"><button class="btn sm" id="hsPrev" aria-label="Mois précédent" ${k<=m0?"disabled":""}>‹</button><b>${prmML(k)}</b><button class="btn sm" id="hsNext" aria-label="Mois suivant" ${k>=mNow?"disabled":""}>›</button>
       <small style="color:var(--muted)">${k===mNow?"Mois en cours : la semaine en cours est comptée d'après le planning":"Semaines rattachées au mois de leur dimanche"}</small></div>
