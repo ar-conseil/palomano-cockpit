@@ -12,6 +12,9 @@ l'application le droit Mail.Send.Shared. Vide : boîte du compte connecté.
     une facture non payée est relancée à J+15 après sa date, puis tous les 15 jours, tant qu'elle
     n'est pas « Payé » ou « Annulée ». Du lundi au vendredi, de 9 h à 18 h (heure de Paris).
     Pas de relance automatique si le paiement est « À vérifier » ou si un encaissement est noté.
+    Pas non plus quand l'organisme a répondu à une relance (reponses_relances.py) : pendant 30 jours après
+    sa réponse, ou jusqu'à 7 jours après la date de paiement qu'il a annoncée. Une réponse « autre »
+    (absence, accusé de réception) ne suspend rien.
   · Signature : relances_reglages.signature_html (dans Supabase, jamais dans ce dépôt public).
   · Un seul e-mail par organisme : toutes ses factures à relancer y sont listées.
   · Après l'envoi : 1re relance (ou, à défaut, 2e relance = dernière relance) notée sur la facture,
@@ -128,6 +131,18 @@ def main():
     contacts = {c["organisme"]: c for c in sb("contacts_groupes?select=organisme,email", prefer="") or []}
     journal = sb("relances_groupes?select=id,numero,type,statut,demande_le,envoye_le&order=demande_le.desc", prefer="") or []
 
+    # Réponses des organismes : relances automatiques suspendues (table absente avant schema_v50 : rien de suspendu)
+    try:
+        reponses = sb("reponses_relances?select=numero,etat,recu_le,date_prevue&etat=neq.autre", prefer="") or []
+    except urllib.error.HTTPError:
+        reponses = []
+    suspendue = {}
+    for r in reponses:
+        fin = (dt.date.fromisoformat(r["recu_le"][:10]) + dt.timedelta(days=30)).isoformat()
+        if r["etat"] == "paiement_prevu" and r.get("date_prevue"):
+            fin = max(fin, (dt.date.fromisoformat(r["date_prevue"]) + dt.timedelta(days=7)).isoformat())
+        suspendue[r["numero"]] = max(suspendue.get(r["numero"], ""), fin)
+
     # Relances manuelles demandées depuis le site
     a_faire = [j for j in journal if j["statut"] == "a_envoyer"]
 
@@ -144,7 +159,8 @@ def main():
         for f in factures.values():
             dl = [d for d in (derniere.get(f["numero"]), f.get("relance1"), f.get("relance2")) if d]
             if (f.get("statut") in FINIES or f.get("date_encaissement") or not f.get("date_facture")
-                    or (f.get("fiabilite") or "") == "À vérifier"):
+                    or (f.get("fiabilite") or "") == "À vérifier"
+                    or suspendue.get(f["numero"], "") >= today.isoformat()):
                 continue
             age = (today - dt.date.fromisoformat(f["date_facture"])).days
             if age < premier or (dl and (today - dt.date.fromisoformat(max(dl))).days < pas):
