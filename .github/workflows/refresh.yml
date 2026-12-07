@@ -88,6 +88,16 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python rodolph_groupes.py || echo "::warning::Rodolph (écoles et centres) en échec"
 
+      - name: Réponses des écoles et centres aux relances (lecture seule de la boîte, état reporté sur la facture)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
+          MS_TOKEN_DIR: .ms_token
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python reponses_relances.py || echo "::warning::Réponses aux relances en échec"
+
       - name: Relances des impayés écoles et centres (bouton du site, et automatiques si activées)
         env:
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
