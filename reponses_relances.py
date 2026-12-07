@@ -18,7 +18,8 @@ contestation ou autre.
 Les relances automatiques d'une facture qui a reçu une réponse sont suspendues (relances_groupes.py).
 
 Ne s'envoie rien, ne déplace ni ne marque aucun mail. Journaux publics : seulement des nombres.
---essai : lit et analyse, n'écrit rien.
+Une lecture par semaine : le premier passage du robot 7 jours après la dernière lecture complète.
+--force : lit tout de suite. --essai : lit et analyse, n'écrit rien.
 Variables : SUPABASE_URL, SUPABASE_SERVICE_KEY, ANTHROPIC_API_KEY, connexion Microsoft (fetch_sharepoint.py).
 """
 import datetime as dt
@@ -34,6 +35,8 @@ import fetch_sharepoint as ms
 import sync_facturation as sf
 
 ESSAI = "--essai" in sys.argv
+FORCE = "--force" in sys.argv
+SEMAINE = 7               # jours : une lecture par semaine (choix de la direction le 07/12/2026)
 MODEL = os.environ.get("REPONSES_MODEL", "claude-sonnet-5-5")
 FENETRE_MAX = 60          # jours : on ne remonte jamais plus loin
 RECOUVREMENT = 2          # jours relus à chaque passage (mails arrivés en retard)
@@ -169,6 +172,14 @@ def main():
     except urllib.error.HTTPError:
         return print("Réponses aux relances : schema_v50.sql pas encore exécuté, ignoré")
 
+    # Une lecture par semaine (--force : tout de suite). La fenêtre de lecture repart du dernier mail analysé,
+    # donc toute la semaine écoulée est lue d'un coup.
+    fait = (sb("sync_state?key=eq.reponses_relances_semaine&select=synced_at", prefer="") or [{}])[0].get("synced_at")
+    if fait and not (FORCE or ESSAI):
+        ecart = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(fait.replace("Z", "+00:00"))
+        if ecart < dt.timedelta(days=SEMAINE, hours=-1):
+            return print(f"Réponses aux relances : déjà lues il y a {ecart.days} jour(s), prochaine lecture dans {SEMAINE - ecart.days} jour(s)")
+
     factures = sb("factures_groupes?select=numero,organisme,date_facture,montant_ttc,statut,relance1,relance2", prefer="") or []
     journal = sb("relances_groupes?select=numero,destinataire,envoye_le&statut=eq.envoyee", prefer="") or []
     contacts = {c["organisme"]: (c.get("email") or "").strip().lower()
@@ -296,6 +307,10 @@ def main():
         sb("sync_state?on_conflict=key", [{"key": "reponses_relances_curseur", "ok": True, "message": "",
                                            "synced_at": curseur or dt.datetime.now(dt.timezone.utc).isoformat()}],
            "POST", "resolution=merge-duplicates,return=minimal")
+        if not reste and not n_err:   # lecture de la semaine terminée ; sinon on reprend au passage suivant
+            sb("sync_state?on_conflict=key", [{"key": "reponses_relances_semaine", "ok": True, "message": "",
+                                               "synced_at": dt.datetime.now(dt.timezone.utc).isoformat()}],
+               "POST", "resolution=merge-duplicates,return=minimal")
     print(("ESSAI (rien écrit) : " if ESSAI else "Réponses aux relances : ") + msg)
 
 
