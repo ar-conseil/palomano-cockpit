@@ -4,11 +4,16 @@ Envoi mensuel des factures d'achat au logiciel de l'expert-comptable — à part
 envoie les factures d'achat du mois précédent (et celles des mois passés arrivées en retard) à l'adresse de dépôt
 du cabinet, une facture par e-mail, en pièce jointe.
 
-Pièces envoyées : celles qu'agent_factures.py a lues et rangées (compta_pieces), reconnues comme facture, avoir
-ou reçu, au statut « traitée », avec leur fichier. Jamais : paie, cotisations, relevés, doublons, pièces ignorées
-ou en erreur. Les pièces « à vérifier » sont retenues et listées dans le compte rendu.
+Pièces envoyées :
+  · celles qu'agent_factures.py a lues et rangées (compta_pieces : reçues par e-mail ou déposées sur le dashboard),
+    reconnues comme facture, avoir ou reçu, au statut « traitée », avec leur fichier ;
+  · celles déposées par l'équipe dans l'espace équipe (factures_fournisseurs), sauf les factures refusées.
+    Une facture d'équipe déjà présente parmi les pièces de Rodolph (même fichier, ou même fournisseur et même
+    numéro) n'est pas envoyée une deuxième fois.
+Jamais : paie, cotisations, relevés, doublons, pièces ignorées ou en erreur. Les pièces « à vérifier » sont
+retenues et listées dans le compte rendu.
 Une pièce n'est jamais envoyée deux fois : le carnet des envois est rangé dans le stockage
-(factures/rodolph/envoi_expert.json), par empreinte du fichier.
+(factures/rodolph/envoi_expert.json), par empreinte du fichier (et « equipe:<id> » pour les dépôts de l'équipe).
 
 Sécurité (le dépôt est public) : l'adresse de dépôt n'est jamais dans le code. Elle vient du secret GitHub
 EXPERT_DEPOT_EMAIL. Tant que la variable GitHub EXPERT_ENVOI ne vaut pas « oui », rien ne part chez le cabinet :
@@ -20,11 +25,14 @@ Usage : python3 envoi_expert.py [--mois AAAA-MM] [--apercu] [--forcer]
 """
 import argparse
 import base64
+import hashlib
 import datetime as dt
 import html
 import json
 import os
+import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -101,7 +109,39 @@ def selection(jusqu_a, carnet):
             retenues.append({**p, "raison": "pas de fichier joint"})
         else:
             a_envoyer.append(p)
+    equipe(jusqu_a, carnet, pieces, a_envoyer)
     return a_envoyer, retenues
+
+
+def norm(x):
+    x = unicodedata.normalize("NFKD", x or "").encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", x.lower())
+
+
+def equipe(jusqu_a, carnet, pieces, a_envoyer):
+    """Ajoute les factures déposées par l'équipe dans l'espace équipe, sans doublon avec les pièces de Rodolph."""
+    emps = {p["empreinte"] for p in pieces} | set(carnet["envoyees"])
+    connus = {(norm(p.get("fournisseur"))[:4], norm(p.get("numero"))) for p in pieces if norm(p.get("numero"))}
+    deja = {v.get("equipe") for v in carnet["envoyees"].values() if v.get("equipe")}
+    for f in af.sb_all("factures_fournisseurs?select=id,fournisseur,numero,date_facture,periode,montant_ttc,fichier_path,statut"
+                       "&statut=neq.refusee&fichier_path=not.is.null&order=date_facture"):
+        m = (f.get("date_facture") or "")[:7] or (f.get("periode") or "")[:7]
+        if not m or m < DEPUIS or m > jusqu_a or f["id"] in deja:
+            continue
+        if norm(f.get("numero")) and (norm(f["fournisseur"])[:4], norm(f["numero"])) in connus:
+            continue
+        try:
+            data = stockage("GET", "factures/" + f["fichier_path"])
+        except Exception:
+            continue
+        emp = hashlib.sha256(data).hexdigest()
+        if emp in emps:
+            continue
+        emps.add(emp)
+        a_envoyer.append({"id": f["id"], "equipe": f["id"], "empreinte": emp, "fournisseur": f["fournisseur"], "numero": f.get("numero") or "",
+                          "date_piece": f.get("date_facture") or (m + "-01"), "total_ttc": f.get("montant_ttc"),
+                          "fichier_path": f["fichier_path"], "nom_fichier": f["fichier_path"].rsplit("/", 1)[-1],
+                          "mois": m, "en_retard": m < jusqu_a, "_data": data})
 
 
 # ───────────── Envoi ─────────────
@@ -139,6 +179,7 @@ def ligne(p):
     ttc = f"{float(p['total_ttc'] or 0):,.2f} €".replace(",", " ").replace(".", ",")
     d = p.get("date_piece") or ""
     return (f"{d[8:10]}/{d[5:7]}/{d[:4]} · <b>{html.escape(p['fournisseur'] or '?')}</b> · n° {html.escape(p['numero'] or '—')} · {ttc}"
+            + (" · <i>déposée par l'équipe</i>" if p.get("equipe") else "")
             + (" · <i>arrivée en retard</i>" if p.get("en_retard") else ""))
 
 
@@ -190,13 +231,14 @@ def main():
     if actif:
         for p in a_envoyer:
             try:
-                data = stockage("GET", "factures/" + p["fichier_path"])
+                data = p.pop("_data", None) or stockage("GET", "factures/" + p["fichier_path"])
                 if len(data) > MAX_PJ:
                     raise RuntimeError("fichier trop lourd pour un e-mail")
                 nom = p.get("nom_fichier") or p["fichier_path"].rsplit("/", 1)[-1]
                 sujet = f"Facture {p['fournisseur']} {p['numero'] or ''} {p.get('date_piece') or ''}".strip()
                 send(tok, DEPOT, sujet, f"<p>{html.escape(sujet)}</p>", (nom, data, ctype_de(p["fichier_path"])))
-                carnet["envoyees"][p["empreinte"]] = {"id": p["id"], "mois": p["mois"], "le": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+                carnet["envoyees"][p["empreinte"]] = {"id": p["id"], "mois": p["mois"], "le": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                                                      **({"equipe": p["equipe"]} if p.get("equipe") else {})}
                 ecrire_carnet(carnet)          # après chaque envoi : jamais deux fois la même pièce, même si la suite échoue
                 envoyees.append(p)
             except Exception as e:
