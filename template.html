@@ -237,6 +237,8 @@ table.cmp td.sep,table.cmp th.sep{border-left:1px solid var(--grid)}
 /* ── Comptabilité ── */
 .cpt-agent{margin:2px 0 8px;padding:8px 12px;border-radius:12px;background:color-mix(in srgb,var(--s1) 8%,transparent);font-size:12.5px;line-height:1.45}.cpt-agent.bad{background:color-mix(in srgb,var(--warn) 18%,transparent)}
 .cpt-drop{margin:4px 0 14px;padding:16px 18px;border:2px dashed color-mix(in srgb,var(--s1) 45%,transparent);border-radius:14px;font-size:13px;line-height:1.5;cursor:pointer;text-align:center}.cpt-drop:hover,.cpt-drop.on{background:color-mix(in srgb,var(--s1) 12%,transparent);border-color:var(--s1)}
+#cptMiss{border:0;border-radius:18px;padding:0;max-width:min(860px,96vw);width:100%;max-height:88vh;background:var(--surface);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.25)}#cptMiss::backdrop{background:rgba(20,20,20,.35)}
+.cpt-miss-in{padding:20px 22px}.cpt-miss-in h3{margin:0 0 4px}.cpt-miss-in .cpt-tab td{vertical-align:middle}.cpt-miss-top{display:flex;align-items:flex-start;gap:12px;justify-content:space-between}
 .cpt-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .cpt-months{display:flex;gap:4px;flex-wrap:wrap;flex:1}.cpt-months .chip{padding:4px 10px;font-size:12.5px}
 .cpt-n{display:inline-block;min-width:16px;padding:0 5px;border-radius:999px;background:var(--crit);color:#fff;font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
@@ -723,7 +725,7 @@ table.cpt-bal tr.cpt-key td{font-weight:700;border-top:1.5px solid var(--axis)}
   </section>
 
   <section class="tab" data-tab="compta" id="t-compta"><div id="cptBody"></div></section>
-  <dialog id="cptDlg"><form id="cptDlgF" method="dialog"></form></dialog><div id="cptToast"></div>
+  <dialog id="cptMiss"></dialog><dialog id="cptDlg"><form id="cptDlgF" method="dialog"></form></dialog><div id="cptToast"></div>
 
   <footer id="foot"></footer>
 </div>
@@ -1729,9 +1731,9 @@ function cptRender(){
   const[t,d]=CPT_VIEWS[CPT.tab];
   if(TAB==="compta")$("pageTitle").textContent="Comptabilité — "+t;
   b.innerHTML=`<div class="cpt-bar"><div><div class="cpt-eyebrow">Exercice ${CPT.yr} · ${cptMois(CPT.mois)}</div><h2 class="cpt-title">${t}</h2><p class="cpt-desc">${d}</p></div>
-    <span style="flex:1"></span><button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div>${cptDropZone()}<div id="cptView"></div>`;
+    <span style="flex:1"></span><button class="btn" id="cptMissB" title="Liste des factures qui manquent pour le mois affiché">Factures à chercher (${cptMissList(CPT.mois).length})</button> <button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div>${cptDropZone()}<div id="cptView"></div>`;
   $("cptReload").onclick=async()=>{CPT.loaded=false;await cptOpen()};
-  cptDropWire();
+  cptDropWire();$("cptMissB").onclick=cptMissOpen;
   ({res:cptRes,bal:cptBal,ecr:cptEcr,bq:cptBq,tr:cptTr,exp:cptExp,prev:cptPrev})[CPT.tab]($("cptView"));
   if(TAB==="compta")paintBar();
 }
@@ -1847,6 +1849,28 @@ function cptDropWire(){const z=$("cptDrop");if(!z)return;
   z.onclick=pick;z.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick()}};
   z.ondragover=e=>{e.preventDefault();z.classList.add("on")};z.ondragleave=()=>z.classList.remove("on");
   z.ondrop=e=>{e.preventDefault();z.classList.remove("on");cptDropFiles(e.dataTransfer.files)}}
+/* ── Factures à chercher : tout ce qui manque pour le mois affiché, dans une fenêtre ──
+   1) dépenses du relevé sans écriture ; 2) écritures du mois sans facture ; 3) écritures plus anciennes payées ce mois-ci, sans facture.
+   Pas de facture attendue pour les salaires, charges sociales, impôts et frais bancaires. */
+const MISS_SKIP=/^(63|641|644|6451|6453|6455|66|68)/;
+function cptMissList(k){const out=[],vu=new Set(),bank=cptBank();
+  const okE=e=>e&&cptSansPiece(e)&&!MISS_SKIP.test(String(e.compte))&&!/FRAIS BANCAIRES/i.test(e.fournisseur||"");
+  const addE=(e,paye,m)=>{if(vu.has(e.id)||!okE(e))return;vu.add(e.id);out.push({d:paye||e.date,f:e.fournisseur,l:e.libelle+(e.date.startsWith(k)?"":` (facture du ${cptD(e.date)})`),m:m??cptTTC(e),e})};
+  for(const x of bank){if(!x.b.date.startsWith(k)||+x.b.montant>=0)continue;
+    if(x.st==="todo"&&!/FRAIS|COTIS|INTERETS/i.test(x.b.libelle))out.push({d:x.b.date,f:(x.rule&&x.rule.fournisseur)||x.b.libelle,l:"Dépense du relevé, pas encore enregistrée",m:-x.b.montant,e:null});
+    else if((x.st==="ok"||x.st==="match")&&x.e&&!x.e.date.startsWith(k))addE(x.e,x.b.date,-x.b.montant)}
+  for(const e of CPT.E)if(e.date&&e.date.startsWith(k))addE(e);
+  return out.sort((a,b)=>String(a.f).localeCompare(String(b.f),"fr",{sensitivity:"base"})||a.d.localeCompare(b.d))}
+function cptMissOpen(){const d=$("cptMiss"),k=CPT.mois,L=cptMissList(k),tot=L.reduce((a,x)=>a+(+x.m||0),0);
+  d.innerHTML=`<div class="cpt-miss-in"><div class="cpt-miss-top"><div><h3>Factures à chercher · ${cptMois(k)}</h3>
+    <p class="hint" style="margin:0 0 12px">${L.length?`${L.length} facture${L.length>1?"s":""} manquante${L.length>1?"s":""} (${cptE(tot)} TTC). « 📎 » sur une ligne pour la déposer, ou glissez-les toutes dans la zone de dépôt : Rodolph les range tout seul (15 min environ).`:"✓ Aucune facture ne manque pour ce mois."} Pas de facture attendue pour les salaires, charges sociales, impôts et frais bancaires.</p></div>
+    <button class="btn" id="cptMissX">Fermer</button></div>
+    ${L.length?`<div class="tablewrap"><table class="cpt-tab"><thead><tr><th>Payé le</th><th>Fournisseur</th><th>Libellé</th><th>Montant</th><th></th></tr></thead><tbody>
+    ${L.map(x=>`<tr><td>${cptD(x.d)}</td><td>${esc(x.f||"—")}</td><td class="cpt-wrap">${esc(x.l)}</td><td>${x.m!=null?cptE(x.m):""}</td><td>${x.e&&CPT.PEND&&CPT.PEND.has(x.e.id)?`<span class="muted">⏳ en lecture</span>`:`<button class="btn cpt-add" data-mc="${x.e?"e"+x.e.id:"libre"}" title="Déposer cette facture">📎</button>`}</td></tr>`).join("")}</tbody></table></div>`:""}</div>`;
+  $("cptMissX").onclick=()=>d.close();
+  d.onclick=ev=>{if(ev.target===d)d.close()};
+  d.querySelectorAll("[data-mc]").forEach(b=>b.onclick=()=>{d.close();cptAddFile(b.dataset.mc)});
+  d.showModal()}
 const cptSansPiece=e=>e.sens==="D"&&!String(e.compte).startsWith("7")&&!e.facture_id&&!(e.piece_id&&CPT.PC[e.piece_id]);
 function cptAddBtn(e,lib){if(!e)return`<button class="btn cpt-add" data-addl="1" title="Joindre la facture de cette dépense : Rodolph la lit et crée l'écriture">📎 Ajouter la facture</button>`;
   if(!cptSansPiece(e))return"";
