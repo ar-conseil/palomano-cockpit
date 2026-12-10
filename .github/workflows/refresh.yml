@@ -20,6 +20,12 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
+# Dépôt public : la sortie des scripts (montants, noms) ne s'affiche pas dans le journal GitHub,
+# seules les alertes « ::warning:: » passent. « shell: bash » active pipefail pour garder les échecs.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build-deploy:
     runs-on: ubuntu-latest
@@ -52,7 +58,7 @@ jobs:
           MS_SCOPE: ${{ vars.MS_SCOPE }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python sync_saisie.py || echo "::warning::Recopie de la saisie du jour en échec"
+        run: python sync_saisie.py | { grep '^::' || true; } || echo "::warning::Recopie de la saisie du jour en échec"
 
       - name: Télécharger les fichiers SharePoint
         env:
@@ -61,7 +67,7 @@ jobs:
           MS_TOKEN_DIR: .ms_token
           MS_SCOPE: ${{ vars.MS_SCOPE }}
           PALOMANO_SUIVI_DIR: ${{ runner.temp }}/sources
-        run: python fetch_sharepoint.py
+        run: python fetch_sharepoint.py | { grep '^::' || true; }
 
       - name: Synchroniser la facturation écoles & centres (Excel ↔ espace équipe)
         env:
@@ -70,7 +76,7 @@ jobs:
           MS_SCOPE: ${{ vars.MS_SCOPE }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python sync_facturation.py || echo "::warning::Synchronisation facturation en échec"
+        run: python sync_facturation.py | { grep '^::' || true; } || echo "::warning::Synchronisation facturation en échec"
 
       - name: Rodolph, agent financier (fichiers déposés, factures et paie reçues par e-mail, banque, provisions)
         env:
@@ -80,13 +86,13 @@ jobs:
           MS_TOKEN_DIR: .ms_token
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python rodolph.py || echo "::warning::Rodolph en échec"
+        run: python rodolph.py | { grep '^::' || true; } || echo "::warning::Rodolph en échec"
 
       - name: Rodolph, paiements des écoles et centres (relevés CIC rapprochés des factures, « À vérifier » en cas de doute)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python rodolph_groupes.py || echo "::warning::Rodolph (écoles et centres) en échec"
+        run: python rodolph_groupes.py | { grep '^::' || true; } || echo "::warning::Rodolph (écoles et centres) en échec"
 
       - name: Réponses des écoles et centres aux relances (lecture seule de la boîte, état reporté sur la facture)
         env:
@@ -96,7 +102,7 @@ jobs:
           MS_TOKEN_DIR: .ms_token
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python reponses_relances.py || echo "::warning::Réponses aux relances en échec"
+        run: python reponses_relances.py | { grep '^::' || true; } || echo "::warning::Réponses aux relances en échec"
 
       - name: Relances des impayés écoles et centres (bouton du site, et automatiques si activées)
         env:
@@ -105,7 +111,7 @@ jobs:
           MS_TOKEN_DIR: .ms_token
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python relances_groupes.py || echo "::warning::Relances écoles/centres en échec"
+        run: python relances_groupes.py | { grep '^::' || true; } || echo "::warning::Relances écoles/centres en échec"
 
       - name: Lire les commandes Qweekle des anniversaires (options, total, acompte, reste à payer)
         env:
@@ -113,7 +119,7 @@ jobs:
           QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python sync_commandes.py || echo "::warning::Commandes Qweekle en échec"
+        run: python sync_commandes.py | { grep '^::' || true; } || echo "::warning::Commandes Qweekle en échec"
 
       - name: Lire les ventes de caisse du jour par catégorie (saisie du jour pré-remplie, En direct)
         env:
@@ -121,7 +127,7 @@ jobs:
           QWEEKLE_PASSWORD: ${{ secrets.QWEEKLE_PASSWORD }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python sync_ventes.py || echo "::warning::Ventes Qweekle en échec"
+        run: python sync_ventes.py | { grep '^::' || true; } || echo "::warning::Ventes Qweekle en échec"
 
       - name: Lire les paiements carte Yavin (bilan du jour)
         env:
@@ -129,7 +135,7 @@ jobs:
           YAVIN_SERIALS: ${{ vars.YAVIN_SERIALS }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python sync_yavin.py || echo "::warning::Yavin en échec"
+        run: python sync_yavin.py | { grep '^::' || true; } || echo "::warning::Yavin en échec"
 
 
       - name: Rappel mensuel des factures manquantes (e-mail à la direction, une fois par mois)
@@ -139,7 +145,7 @@ jobs:
           MS_TOKEN_DIR: .ms_token
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python rappel_factures.py || echo "::warning::Rappel des factures manquantes en échec"
+        run: python rappel_factures.py | { grep '^::' || true; } || echo "::warning::Rappel des factures manquantes en échec"
 
       - name: Envoi mensuel des factures d'achat à l'expert-comptable (le 10, aperçu tant que EXPERT_ENVOI n'est pas « oui »)
         env:
@@ -150,7 +156,7 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           EXPERT_DEPOT_EMAIL: ${{ secrets.EXPERT_DEPOT_EMAIL }}
           EXPERT_ENVOI: ${{ vars.EXPERT_ENVOI }}
-        run: python envoi_expert.py || echo "::warning::Envoi à l'expert-comptable en échec"
+        run: python envoi_expert.py | { grep '^::' || true; } || echo "::warning::Envoi à l'expert-comptable en échec"
 
       - name: Conserver la session Microsoft
         if: always() && hashFiles('.ms_token/refresh_token.enc') != ''
@@ -165,28 +171,28 @@ jobs:
           TZ: Europe/Paris
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python build_dashboard.py
+        run: python build_dashboard.py | { grep '^::' || true; }
 
       - name: Primes de l'équipe (calcul de chaque mois)
         env:
           TZ: Europe/Paris
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python primes.py || echo "::warning::Primes non calculées"
+        run: python primes.py | { grep '^::' || true; } || echo "::warning::Primes non calculées"
 
       - name: Rodolph · CA des mois terminés (d'après la saisie du jour)
         env:
           TZ: Europe/Paris
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python rodolph.py --ca || echo "::warning::Rodolph (CA) en échec"
+        run: python rodolph.py --ca | { grep '^::' || true; } || echo "::warning::Rodolph (CA) en échec"
 
       - name: Chiffrer la page
         env:
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python encrypt_page.py
+        run: python encrypt_page.py | { grep '^::' || true; }
 
       # Espace équipe (app statique ; les données vivent dans Supabase, protégées par ses règles d'accès)
       - name: Ajouter l'espace équipe (racine du site) et la redirection de l'ancienne adresse
@@ -199,7 +205,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python publish_kpis.py || echo "::warning::Indicateurs équipe non publiés"
+        run: python publish_kpis.py | { grep '^::' || true; } || echo "::warning::Indicateurs équipe non publiés"
 
       # Même chose pour la préparation de la publication (« Get Pages site failed … Connect Timeout ») :
       # un raté passager du réseau de GitHub, on réessaie une fois après une pause.
