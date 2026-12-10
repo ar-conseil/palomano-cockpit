@@ -68,7 +68,7 @@ def mois_moins(k, n):
 
 
 def ecritures(depuis="2025-01-01"):
-    return af.sb_all("compta_ecritures?select=id,date,compte,fournisseur,libelle,taux,sens,ht,tva,statut,source,commentaire,piece_id"
+    return af.sb_all("compta_ecritures?select=id,date,compte,fournisseur,libelle,taux,sens,ht,tva,statut,source,commentaire,piece_id,banque_cle"
                      f"&date=gte.{depuis}&order=date")
 
 
@@ -259,21 +259,39 @@ def carte_compatible(b, e, nom):
     return dd <= 10 if nom else dd <= 3
 
 
+def autre_fournisseur(b, e, nom):
+    """La ligne nomme clairement un autre fournisseur connu (règle) que celui de l'écriture : pas de rapprochement
+    au seul montant (ex. un prélèvement Bouygues relié à une facture Chaleur tournante du même montant)."""
+    if nom:
+        return False
+    r = regle(b["libelle"])
+    if not r or r["compte"][:3] == str(e.get("compte") or "")[:3]:
+        return False        # même nature de dépense (ex. « STAFFEURS » / « ANIMATEURS ») : pas un autre fournisseur
+    mots = lambda t: {w for w in re.split(r"[^A-ZÀ-Ü0-9]+", str(t).upper()) if len(w) >= 3}
+    return not (mots(r["fournisseur"]) & mots(e["fournisseur"]))
+
+
 def verifier_liens_carte(ecr):
     """Défait les rapprochements carte faits avant cette règle et qui ne la respectent pas (ex. un abonnement d'octobre
     relié à la facture d'août, ou un achat relié à une autre dépense du même montant). La ligne est ensuite retraitée."""
     by_id = {e["id"]: e for e in ecr}
     n = 0
-    for b in af.sb_all("compta_banque?select=cle,date,libelle,montant,ecriture_id&compte=eq.cb&ecriture_id=not.is.null&date=gte.2026-10-01"):
+    for b in af.sb_all("compta_banque?select=cle,compte,date,libelle,montant,ecriture_id&ecriture_id=not.is.null&date=gte.2026-10-01"):
         e = by_id.get(b["ecriture_id"])
         if not e or e.get("banque_cle") == b["cle"]:
             continue        # écriture créée à partir de cette ligne : rien à vérifier
-        if not carte_compatible(b, e, nom_sur_ligne(e, b["libelle"].upper())):
-            af.sb(f"compta_banque?cle=eq.{urllib.parse.quote(b['cle'], safe='')}",
-                  {"ecriture_id": None, "note": f"Rodolph : rapprochement avec « {e['fournisseur']} » du {e['date'][8:10]}/{e['date'][5:7]} annulé (dates trop éloignées)"}, "PATCH")
-            n += 1
+        nom = nom_sur_ligne(e, b["libelle"].upper())
+        if autre_fournisseur(b, e, nom):
+            raison = "la ligne nomme un autre fournisseur"
+        elif b.get("compte") == "cb" and not carte_compatible(b, e, nom):
+            raison = "dates trop éloignées"
+        else:
+            continue
+        af.sb(f"compta_banque?cle=eq.{urllib.parse.quote(b['cle'], safe='')}",
+              {"ecriture_id": None, "note": f"Rodolph : rapprochement avec « {e['fournisseur']} » du {e['date'][8:10]}/{e['date'][5:7]} annulé ({raison})"}, "PATCH")
+        n += 1
     if n:
-        note(f"carte : {n} rapprochement(s) douteux annulé(s), lignes retraitées")
+        note(f"banque : {n} rapprochement(s) douteux annulé(s), lignes retraitées")
 
 
 def banque():
@@ -306,6 +324,8 @@ def banque():
             if ecart > .005 and not nom:
                 continue        # au centime près, ou bien le nom du fournisseur figure sur la ligne
             if b.get("compte") == "cb" and not carte_compatible(b, e, nom):
+                continue
+            if autre_fournisseur(b, e, nom):
                 continue
             sc = abs(dd) - (100 if nom else 0)
             if sc < bd:

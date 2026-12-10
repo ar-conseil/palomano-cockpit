@@ -1885,25 +1885,43 @@ function cptBank(){   // classement de chaque ligne (calculé, rien n'est écrit
     else{x.st="in";x.lab="Entrée d'argent"}
     out.push(x)}
   return out}
+// Dépense du relevé qui devrait avoir une facture et n'en a pas (ni salaire, ni cotisation, ni impôt, ni frais bancaires)
+const CPT_SANS_FACTURE=/SALAIRE|URSSAF|ALPRO|ALAN|DIRECTION GE|DGFIP|IMPOT|FRAIS|COTIS|COMMISSION|RELEVE CARTE|ECHEANCE PRET|REMBT PRET/i;
+function cptSansPiece(x){return +x.b.montant<0&&(x.st==="ok"||x.st==="match"||x.st==="todo")&&!(x.e&&x.e.piece_id)&&!CPT_SANS_FACTURE.test(x.b.libelle)}
+async function cptDeposerFacture(files,x){   // rangé dans factures/compta/depot/ : Rodolph (agent_factures.py) le lit au passage suivant
+  if(!files.length)return;
+  const indice=x?`${cptD(x.b.date)} ${x.b.libelle.slice(0,60)} ${cptE(-x.b.montant)}`:"";
+  let n=0;
+  for(const f of files){
+    if(!/pdf|image\//.test(f.type)){cptToast(`« ${f.name} » : PDF ou photo uniquement`);continue}
+    if(f.size>15e6){cptToast(`« ${f.name} » : fichier trop lourd (15 Mo maximum)`);continue}
+    const nom=f.name.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g,"_").slice(-80)||"facture.pdf";
+    const path=`compta/depot/${Date.now()}__${indice.normalize("NFKD").replace(/[^A-Za-z0-9.,-]+/g,"_").slice(0,150)}__${nom}`;
+    const{error}=await CPT.sb.storage.from("factures").upload(path,f,{contentType:f.type});
+    if(error){cptFail(error);continue}
+    n++}
+  if(n)cptToast(`${n} facture${n>1?"s":""} déposée${n>1?"s":""} : Rodolph la lit et la relie au relevé au prochain passage (15 min environ)`)}
 function cptBq(v){
   const k=CPT.mois,all=cptBank(),L=all.filter(x=>x.b.date.startsWith(k));
   const S={ok:["","Rapprochée"],match:["","Justifiée"],in:["in","Encaissement"],hors:["hors","Hors résultat"],ign:["hors","Ignorée"],todo:["warn","À classer"]};
   const inS=L.filter(x=>+x.b.montant>0).reduce((a,x)=>a+ +x.b.montant,0),outS=L.filter(x=>+x.b.montant<0).reduce((a,x)=>a+ +x.b.montant,0);
   const last=cptLastSolde(k);
-  const nTodo=L.filter(x=>x.st==="todo").length;
+  const nTodo=L.filter(x=>x.st==="todo").length,nSans=L.filter(cptSansPiece).length;
   v.innerHTML=`<div class="grid g4">
       <div class="card kpi"><div class="lab"><span>Entrées — ${cptMois(k)}</span></div><div class="val">${cptE0(inS)}</div><div class="meta"><span>compte courant + carte</span></div></div>
       <div class="card kpi"><div class="lab"><span>Sorties</span></div><div class="val">${cptE0(-outS)}</div><div class="meta"><span>dont carte : ${cptE0(-L.filter(x=>x.b.compte==="cb").reduce((a,x)=>a+ +x.b.montant,0))}</span></div></div>
       <div class="card kpi"><div class="lab"><span>Solde fin de mois (CIC)</span></div><div class="val">${last?cptE0(+last.solde):"—"}</div><div class="meta"><span>${last?"au "+cptD(last.date):"importez le relevé du mois"}</span></div></div>
       <div class="card kpi"><div class="lab"><span>À classer</span></div><div class="val">${nTodo}</div><div class="meta"><span>${nTodo?"dépenses sans écriture : un clic pour les créer":"✓ tout est rapproché"}</span></div></div></div>
-    <div class="card" style="margin-top:14px"><div class="cpt-head"><h3 style="margin:0">Relevé CIC — ${cptMois(k)}</h3><div class="controls"><label class="btn cpt-pri" style="cursor:pointer">⬆ Importer un export CIC (.xlsx)<input type="file" id="cptBqF" accept=".xlsx,.xls" multiple hidden></label></div></div>
-      <p class="hint">Sur cic.fr : Comptes › Télécharger › format Excel, pour le compte courant <b>et</b> pour la carte. Les lignes déjà importées ne sont pas doublées. Chaque dépense est reliée automatiquement à son écriture (même montant TTC, date proche) ; sinon une écriture vous est proposée.</p>
+    <div class="card" style="margin-top:14px"><div class="cpt-head"><h3 style="margin:0">Relevé CIC — ${cptMois(k)}</h3><div class="controls"><label class="btn" style="cursor:pointer" title="Factures en PDF ou en photo : Rodolph les lit, les range et les relie au relevé">📎 Ajouter des factures<input type="file" id="cptPjF" accept=".pdf,image/*" multiple hidden></label> <label class="btn cpt-pri" style="cursor:pointer">⬆ Importer un export CIC (.xlsx)<input type="file" id="cptBqF" accept=".xlsx,.xls" multiple hidden></label></div></div>
+      <p class="hint">Sur cic.fr : Comptes › Télécharger › format Excel, pour le compte courant <b>et</b> pour la carte. Les lignes déjà importées ne sont pas doublées. Chaque dépense est reliée automatiquement à son écriture (même montant TTC, date proche) ; sinon une écriture vous est proposée.${nSans?`<br><b>${nSans} dépense${nSans>1?"s":""} sans facture</b> ce mois-ci : bouton 📎 Facture sur la ligne pour déposer le PDF ou la photo. Rodolph la lit au passage suivant (15 min environ).`:""}</p>
       <div class="tablewrap"><table class="cpt-tab"><thead><tr><th>Date</th><th>Libellé</th><th>Montant</th><th>État</th><th></th></tr></thead><tbody>
       ${L.map(x=>`<tr><td>${cptD(x.b.date)}${x.b.compte==="cb"?" <small class='muted'>CB</small>":""}</td><td class="cpt-wrap">${esc(x.b.libelle)}${x.e?`<br><small class="muted">↔ ${esc(x.e.fournisseur)} · ${esc(x.e.libelle)} · ${cptD(x.e.date)} · ${cptE(cptTTC(x.e))} TTC</small>`:x.lab?`<br><small class="muted">${esc(x.lab)}</small>`:x.rule?`<br><small class="muted">Proposé : ${esc(x.rule.compte)} ${esc((CPT.PLAN[x.rule.compte]||{}).libelle||"")} · ${esc(x.rule.fournisseur)}</small>`:""}</td>
         <td class="${+x.b.montant>0?"cpt-up":""}">${cptE(+x.b.montant)}</td><td><span class="cpt-st ${S[x.st][0]}">${S[x.st][1]}</span></td>
-        <td style="white-space:nowrap">${x.st==="todo"?`<button class="btn cpt-pri" data-mk="${esc(x.b.cle)}">Créer l'écriture</button> <button class="btn" data-ig="${esc(x.b.cle)}" title="Ne pas comptabiliser (virement interne, remboursement…)">Ignorer</button>`:x.st==="ign"?`<button class="btn" data-ug="${esc(x.b.cle)}">Rétablir</button>`:""}</td></tr>`).join("")||`<tr><td colspan="5" class="muted" style="text-align:center;padding:20px">Aucune ligne pour ce mois : importez l'export CIC.</td></tr>`}
+        <td style="white-space:nowrap">${cptSansPiece(x)?`<label class="btn" style="cursor:pointer" title="Déposer la facture de cette dépense (PDF ou photo) : Rodolph la lit et la range">📎 Facture<input type="file" data-pj="${esc(x.b.cle)}" accept=".pdf,image/*" multiple hidden></label> `:x.e&&x.e.piece_id?`<small class="muted" title="Facture reçue">📄</small> `:""}${x.st==="todo"?`<button class="btn cpt-pri" data-mk="${esc(x.b.cle)}">Créer l'écriture</button> <button class="btn" data-ig="${esc(x.b.cle)}" title="Ne pas comptabiliser (virement interne, remboursement…)">Ignorer</button>`:x.st==="ign"?`<button class="btn" data-ug="${esc(x.b.cle)}">Rétablir</button>`:""}</td></tr>`).join("")||`<tr><td colspan="5" class="muted" style="text-align:center;padding:20px">Aucune ligne pour ce mois : importez l'export CIC.</td></tr>`}
       </tbody></table></div></div>`;
   $("cptBqF").onchange=e=>cptImportBank([...e.target.files]);
+  $("cptPjF").onchange=e=>cptDeposerFacture([...e.target.files],null);
+  v.querySelectorAll("[data-pj]").forEach(i=>i.onchange=e=>cptDeposerFacture([...e.target.files],all.find(y=>y.b.cle===i.dataset.pj)));
   v.querySelectorAll("[data-mk]").forEach(btn=>btn.onclick=()=>{const x=all.find(y=>y.b.cle===btn.dataset.mk),r=x.rule||{},t=-x.b.montant,rt=r.taux??.2;
     const isPay=/SALAIRE|URSSAF|ALPRO/i.test(x.b.libelle),dt=isPay&&+x.b.date.slice(8)<=25?cptEnd(new Date(Date.UTC(+x.b.date.slice(0,4),+x.b.date.slice(5,7)-2,1)).toISOString().slice(0,7)):x.b.date;
     cptEdit({date:dt,sens:"D",compte:r.compte||"",fournisseur:r.fournisseur||"",libelle:r.libelle||"",taux:rt,ht:cptRnd(t/(1+rt)),tva:cptRnd(t-t/(1+rt)),statut:rt>0&&!/FACT SGT/.test(x.b.libelle)?"a_verifier":"ok",
