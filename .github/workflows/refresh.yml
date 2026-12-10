@@ -147,6 +147,14 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python rappel_factures.py | { grep '^::' || true; } || echo "::warning::Rappel des factures manquantes en échec"
 
+      - name: Rappel hebdomadaire des factures fournisseurs à payer (e-mail à la direction, le lundi)
+        env:
+          MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
+          MS_TOKEN_DIR: .ms_token
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python rappel_impayes.py | { grep '^::' || true; } || echo "::warning::Rappel des factures à payer en échec"
+
       - name: Envoi mensuel des factures d'achat à l'expert-comptable (le 10, aperçu tant que EXPERT_ENVOI n'est pas « oui »)
         env:
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
