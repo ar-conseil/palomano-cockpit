@@ -254,7 +254,9 @@ table.cpt-tab td:nth-child(2){text-align:left}.cpt-click{cursor:pointer}.cpt-cli
 .cpt-st.warn{background:color-mix(in srgb,var(--warn) 25%,transparent);color:#8a5a00}.cpt-st.prov{background:color-mix(in srgb,var(--s7) 16%,transparent);color:var(--s7)}
 .cpt-st.in{background:color-mix(in srgb,var(--s1) 14%,transparent);color:var(--s1)}.cpt-st.hors{background:var(--surface-2);color:var(--ink-2)}
 #cptDlg{border:0;border-radius:18px;padding:0;max-width:min(620px,94vw);width:100%;background:var(--surface);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.25)}
-#cptDlg::backdrop{background:rgba(20,20,20,.35)}#cptDlgF{padding:20px 22px}#cptDlgF h3{margin:0 0 12px}
+#cptDlg::backdrop,#cptMq::backdrop{background:rgba(20,20,20,.35)}
+#cptMq{border:0;border-radius:18px;padding:0;max-width:min(900px,96vw);width:100%;max-height:88vh;background:var(--surface);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.25)}
+#cptMq .mq-in{padding:20px 22px}#cptMq h3{margin:0 0 4px}#cptMq h4{margin:18px 0 6px;font-size:14px}#cptMq table{width:100%}#cptMq td{padding:5px 6px;vertical-align:middle}#cptMq .mq-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#cptDlgF{padding:20px 22px}#cptDlgF h3{margin:0 0 12px}
 .cpt-form{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}.cpt-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-2);font-weight:600}.cpt-form .full{grid-column:1/-1}
 .cpt-form input,.cpt-form select{border:1px solid var(--ring);background:var(--page);color:var(--ink);border-radius:9px;padding:7px 9px;font:inherit;font-size:13.5px}
 .cpt-acts{display:flex;gap:8px;margin-top:14px;align-items:center}
@@ -723,7 +725,7 @@ table.cpt-bal tr.cpt-key td{font-weight:700;border-top:1.5px solid var(--axis)}
   </section>
 
   <section class="tab" data-tab="compta" id="t-compta"><div id="cptBody"></div></section>
-  <dialog id="cptDlg"><form id="cptDlgF" method="dialog"></form></dialog><div id="cptToast"></div>
+  <dialog id="cptDlg"><form id="cptDlgF" method="dialog"></form></dialog><dialog id="cptMq"><div class="mq-in" id="cptMqIn"></div></dialog><div id="cptToast"></div>
 
   <footer id="foot"></footer>
 </div>
@@ -1729,8 +1731,9 @@ function cptRender(){
   const[t,d]=CPT_VIEWS[CPT.tab];
   if(TAB==="compta")$("pageTitle").textContent="Comptabilité — "+t;
   b.innerHTML=`<div class="cpt-bar"><div><div class="cpt-eyebrow">Exercice ${CPT.yr} · ${cptMois(CPT.mois)}</div><h2 class="cpt-title">${t}</h2><p class="cpt-desc">${d}</p></div>
-    <span style="flex:1"></span><button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div>${cptDropZone()}<div id="cptView"></div>`;
+    <span style="flex:1"></span><button class="btn cpt-pri" id="cptMqB" title="Liste des dépenses du relevé bancaire sans facture">📋 Factures manquantes${(n=>n?` (${n})`:"")(cptManque(CPT.mois).length)}</button><button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div>${cptDropZone()}<div id="cptView"></div>`;
   $("cptReload").onclick=async()=>{CPT.loaded=false;await cptOpen()};
+  $("cptMqB").onclick=()=>cptMqOpen(CPT.mois);
   cptDropWire();
   ({res:cptRes,bal:cptBal,ecr:cptEcr,bq:cptBq,tr:cptTr,exp:cptExp,prev:cptPrev})[CPT.tab]($("cptView"));
   if(TAB==="compta")paintBar();
@@ -1847,6 +1850,34 @@ function cptDropWire(){const z=$("cptDrop");if(!z)return;
   z.onclick=pick;z.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick()}};
   z.ondragover=e=>{e.preventDefault();z.classList.add("on")};z.ondragleave=()=>z.classList.remove("on");
   z.ondrop=e=>{e.preventDefault();z.classList.remove("on");cptDropFiles(e.dataTransfer.files)}}
+/* ── Factures manquantes : fenêtre qui liste, pour un mois, les dépenses du relevé CIC sans facture jointe,
+   rangées par endroit où aller la chercher, avec un bouton pour joindre la facture sur chaque ligne ── */
+const MQ_SANS=/SALAIRE|URSSAF|ALPRO|^FACT SGT|FRAIS PAIEMENT|DGFIP|IMPOT|REMISE CB|COMMISSION/i;      // pas de facture à demander
+const MQ_WEB=/GOOGLE|AMAZON|FACEBK|META|OVH|SPOTIFY|BIZAY|LIFEAZ|APPLE|MICROSOFT|CANVA|ADOBE|PAYPAL|SNCF|UBER/i;
+function cptManque(k){return cptBank().filter(x=>x.b.date.startsWith(k)&&+x.b.montant<0&&!MQ_SANS.test(x.b.libelle)&&
+  (((x.st==="ok"||x.st==="match")&&x.e&&cptSansPiece(x.e))||x.st==="todo"))}
+function cptMqGroupe(x){const L=x.b.libelle;if(/^PRLV|^MULTI ENTREPRISE/i.test(L)||(x.b.compte==="cb"&&MQ_WEB.test(L)))return 0;if(/^VIR/i.test(L))return 1;return 2}
+function cptMqOpen(k){const d=$("cptMq"),box=$("cptMqIn");
+  const ms=[...new Set(CPT.B.map(b=>b.date.slice(0,7)))].sort().reverse().slice(0,6);if(!ms.includes(k))ms.unshift(k);
+  const draw=()=>{const L=cptManque(k),G=[[],[],[]];L.forEach(x=>G[cptMqGroupe(x)].push(x));
+    const tot=L.reduce((a,x)=>a- +x.b.montant,0);
+    const T=["À télécharger sur les espaces clients en ligne (prélèvements, abonnements, achats en ligne)","À demander au fournisseur ou au prestataire (virements)","Tickets de caisse à scanner ou photographier (achats carte en magasin)"];
+    const row=x=>{const pend=x.e&&CPT.PEND&&CPT.PEND.has(x.e.id);
+      return`<tr><td style="white-space:nowrap">${cptD(x.b.date)}${x.b.compte==="cb"?" <small class='muted'>CB</small>":""}</td>
+        <td class="cpt-wrap"><b>${esc(x.e?.fournisseur||"")}</b>${x.e?.fournisseur?"<br>":""}<small class="muted">${esc(x.b.libelle)}</small></td>
+        <td style="text-align:right;white-space:nowrap">${cptE(-x.b.montant)}</td>
+        <td style="white-space:nowrap">${pend?`<span class="muted">⏳ en lecture</span>`:`<button class="btn cpt-add" ${x.e?`data-adde="${x.e.id}"`:`data-addl="1"`}>📎 Ajouter</button>`}</td></tr>`};
+    box.innerHTML=`<div class="mq-top"><h3>Factures manquantes</h3><select id="cptMqM">${ms.map(m=>`<option value="${m}" ${m===k?"selected":""}>${cptMois(m)}</option>`).join("")}</select>
+        <span style="flex:1"></span><button class="btn" id="cptMqP">Imprimer</button><button class="btn" id="cptMqX">Fermer</button></div>
+      <p class="hint">${L.length?`${L.length} dépense${L.length>1?"s":""} du relevé bancaire sans facture, pour ${cptE(tot)} TTC.`:"✓ Aucune facture manquante ce mois-ci."}
+        Cliquez sur « Ajouter » pour joindre la facture d'une ligne : Rodolph la lit et la range au prochain passage (15 min environ).
+        Les salaires, cotisations sociales et frais bancaires ne sont pas listés : ils n'ont pas de facture.</p>
+      ${G.map((g,i)=>g.length?`<h4>${T[i]} · ${g.length}</h4><div class="tablewrap"><table class="cpt-tab"><tbody>${g.map(row).join("")}</tbody></table></div>`:"").join("")}`;
+    $("cptMqM").onchange=e=>{k=e.target.value;draw()};
+    $("cptMqX").onclick=()=>d.close();
+    $("cptMqP").onclick=()=>{const w=window.open("","_blank");if(!w)return;w.document.write(`<title>Factures manquantes ${cptMois(k)}</title><style>body{font:13px system-ui;margin:24px}button,select{display:none}td{padding:4px 6px;border-bottom:1px solid #ddd}table{border-collapse:collapse;width:100%}</style>`+box.innerHTML);w.document.close();w.print()};
+    box.querySelectorAll(".cpt-add").forEach(b=>b.onclick=ev=>{ev.stopPropagation();d.close();cptAddFile(b.dataset.adde?"e"+b.dataset.adde:"libre")})};
+  draw();d.onclick=e=>{if(e.target===d)d.close()};d.showModal()}
 const cptSansPiece=e=>e.sens==="D"&&!String(e.compte).startsWith("7")&&!e.facture_id&&!(e.piece_id&&CPT.PC[e.piece_id]);
 function cptAddBtn(e,lib){if(!e)return`<button class="btn cpt-add" data-addl="1" title="Joindre la facture de cette dépense : Rodolph la lit et crée l'écriture">📎 Ajouter la facture</button>`;
   if(!cptSansPiece(e))return"";
