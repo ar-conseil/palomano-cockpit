@@ -236,6 +236,7 @@ table.cmp td.sep,table.cmp th.sep{border-left:1px solid var(--grid)}
 
 /* ── Comptabilité ── */
 .cpt-agent{margin:2px 0 8px;padding:8px 12px;border-radius:12px;background:color-mix(in srgb,var(--s1) 8%,transparent);font-size:12.5px;line-height:1.45}.cpt-agent.bad{background:color-mix(in srgb,var(--warn) 18%,transparent)}
+.cpt-drop{margin:4px 0 14px;padding:16px 18px;border:2px dashed color-mix(in srgb,var(--s1) 45%,transparent);border-radius:14px;font-size:13px;line-height:1.5;cursor:pointer;text-align:center}.cpt-drop:hover,.cpt-drop.on{background:color-mix(in srgb,var(--s1) 12%,transparent);border-color:var(--s1)}
 .cpt-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .cpt-months{display:flex;gap:4px;flex-wrap:wrap;flex:1}.cpt-months .chip{padding:4px 10px;font-size:12.5px}
 .cpt-n{display:inline-block;min-width:16px;padding:0 5px;border-radius:999px;background:var(--crit);color:#fff;font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
@@ -1728,8 +1729,9 @@ function cptRender(){
   const[t,d]=CPT_VIEWS[CPT.tab];
   if(TAB==="compta")$("pageTitle").textContent="Comptabilité — "+t;
   b.innerHTML=`<div class="cpt-bar"><div><div class="cpt-eyebrow">Exercice ${CPT.yr} · ${cptMois(CPT.mois)}</div><h2 class="cpt-title">${t}</h2><p class="cpt-desc">${d}</p></div>
-    <span style="flex:1"></span><button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div><div id="cptView"></div>`;
+    <span style="flex:1"></span><button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div>${cptDropZone()}<div id="cptView"></div>`;
   $("cptReload").onclick=async()=>{CPT.loaded=false;await cptOpen()};
+  cptDropWire();
   ({res:cptRes,bal:cptBal,ecr:cptEcr,bq:cptBq,tr:cptTr,exp:cptExp,prev:cptPrev})[CPT.tab]($("cptView"));
   if(TAB==="compta")paintBar();
 }
@@ -1815,8 +1817,36 @@ function cptEcr(v){
 /* ── Factures manquantes : déposées depuis le Journal ou le Rapprochement, lues par Rodolph au passage suivant ──
    fichier rangé dans factures/rodolph/pieces/<cible>/ : cible « e<id> » = écriture à justifier, « libre » = ligne bancaire
    sans écriture (Rodolph crée l'écriture, le rapprochement se fait ensuite tout seul). Rodolph retire le fichier après lecture. */
-async function cptPendLoad(){CPT.PEND=new Set();try{const{data}=await CPT.sb.storage.from("factures").list("rodolph/pieces",{limit:1000});
-  for(const d of data||[])if(!d.id&&/^e\d+$/.test(d.name))CPT.PEND.add(+d.name.slice(1))}catch(e){}}
+async function cptPendLoad(){CPT.PEND=new Set();CPT.PENDL=0;try{const{data}=await CPT.sb.storage.from("factures").list("rodolph/pieces",{limit:1000});
+  for(const d of data||[])if(!d.id&&/^e\d+$/.test(d.name))CPT.PEND.add(+d.name.slice(1));
+  if((data||[]).some(d=>!d.id&&d.name==="libre")){const r=await CPT.sb.storage.from("factures").list("rodolph/pieces/libre",{limit:1000});
+    CPT.PENDL=(r.data||[]).filter(f=>f.id).length}}catch(e){}}
+/* ── Zone unique de dépôt : on glisse une ou plusieurs factures, sans chercher la ligne du relevé.
+   Elles vont dans rodolph/pieces/libre/ : Rodolph lit chacune, la rattache à l'écriture existante (même TTC, date proche)
+   ou crée l'écriture, puis la relie à la ligne du relevé bancaire. ── */
+function cptDropZone(){const n=CPT.PENDL||0;
+  return`<div class="cpt-drop" id="cptDrop" role="button" tabindex="0" title="Glisser ou choisir des factures">
+    <b>Déposer des factures</b> · glissez ici un ou plusieurs fichiers (PDF ou photo), ou cliquez pour les choisir.
+    Rodolph les lit, les range et les relie tout seul aux lignes du relevé bancaire, au prochain passage (15 min environ).
+    ${n?`<span class="muted"> · ⏳ ${n} facture${n>1?"s":""} en lecture</span>`:""}</div>`}
+async function cptDropFiles(files){files=[...files].filter(f=>/pdf|image/.test(f.type)||/\.(pdf|jpe?g|png|webp|heic)$/i.test(f.name));
+  if(!files.length)return cptToast("⚠ Seuls les PDF et les photos sont acceptés");
+  let ok=0,ko=0;const z=$("cptDrop");
+  for(const f of files){if(z)z.textContent=`Envoi ${ok+ko+1}/${files.length}…`;
+    if(f.size>15e6){ko++;continue}
+    const nom=f.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"_").slice(-80)||"facture.pdf";
+    const stamp=new Date().toISOString().replace(/[-:T.Z]/g,"").slice(0,17);
+    const{error}=await CPT.sb.storage.from("factures").upload(`rodolph/pieces/libre/${stamp}${ok+ko}-${nom}`,f,{contentType:f.type||"application/pdf"});
+    if(error)ko++;else ok++}
+  CPT.PENDL=(CPT.PENDL||0)+ok;
+  cptToast(`${ok} facture${ok>1?"s":""} déposée${ok>1?"s":""} : Rodolph les lit et les rapproche au prochain passage (15 min environ)`+(ko?` · ⚠ ${ko} non envoyée${ko>1?"s":""} (15 Mo au plus)`:""));
+  cptRender()}
+function cptDropWire(){const z=$("cptDrop");if(!z)return;
+  const pick=()=>{const i=document.createElement("input");i.type="file";i.multiple=true;i.accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,application/pdf,image/*";
+    i.onchange=()=>cptDropFiles(i.files);i.click()};
+  z.onclick=pick;z.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick()}};
+  z.ondragover=e=>{e.preventDefault();z.classList.add("on")};z.ondragleave=()=>z.classList.remove("on");
+  z.ondrop=e=>{e.preventDefault();z.classList.remove("on");cptDropFiles(e.dataTransfer.files)}}
 const cptSansPiece=e=>e.sens==="D"&&!String(e.compte).startsWith("7")&&!e.facture_id&&!(e.piece_id&&CPT.PC[e.piece_id]);
 function cptAddBtn(e,lib){if(!e)return`<button class="btn cpt-add" data-addl="1" title="Joindre la facture de cette dépense : Rodolph la lit et crée l'écriture">📎 Ajouter la facture</button>`;
   if(!cptSansPiece(e))return"";
