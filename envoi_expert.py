@@ -275,11 +275,19 @@ def main():
     if not a.forcer and (today.day < JOUR or deja):
         return print(f"Envoi expert-comptable : rien à faire ({'déjà fait pour ' + mois if deja else 'avant le ' + str(JOUR)})")
     par_api = bool(ISUITE_URL and ISUITE_CLE)
+    if os.environ.get("GITHUB_ACTIONS") == "true" and ISUITE_URL and not a.apercu:
+        # le serveur i-Suite du cabinet ne répond pas aux serveurs de GitHub : c'est le Mac mini qui dépose (depot_isuite_mac.py)
+        return print("Envoi expert-comptable : dépôt dans i-Dépôt assuré par le Mac mini")
     if actif and not par_api and "@" not in DEPOT:
         etat(False, "Envoi à l'expert-comptable activé mais adresse de dépôt absente (secret EXPERT_DEPOT_EMAIL)")
         return print("Envoi expert-comptable : adresse de dépôt absente, rien envoyé")
     a_envoyer, retenues = selection(mois, carnet)
-    tok = jeton()
+    try:
+        tok = jeton()
+    except RuntimeError:
+        if not par_api:
+            raise
+        tok = None                     # Mac mini sans session Microsoft : dépôt i-Suite quand même, sans e-mail de compte rendu
     envoyees, echecs = [], []
     type_achat = isuite_type_achat() if actif and par_api else None
     if actif:
@@ -305,7 +313,8 @@ def main():
     else:
         carnet.setdefault("apercus", []).append(mois)
     ecrire_carnet(carnet)
-    apercu(tok, mois, envoyees if actif else a_envoyer, retenues + echecs, actif)
+    if tok and (a_envoyer or retenues or echecs):
+        apercu(tok, mois, envoyees if actif else a_envoyer, retenues + echecs, actif)
     resume = (f"{nom_mois(mois)} : {len(envoyees)} facture(s) envoyée(s) au cabinet" if actif
               else f"{nom_mois(mois)} : aperçu de {len(a_envoyer)} facture(s) envoyé à la direction (envoi au cabinet pas encore activé)") \
         + (f", {len(retenues)} retenue(s)" if retenues else "") + (f", {len(echecs)} en échec" if echecs else "")
