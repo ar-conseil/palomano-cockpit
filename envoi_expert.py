@@ -176,7 +176,12 @@ def isuite_test():
     """Vérifie la clé sans rien déposer : types de panière et nombre de documents (rien de comptable n'est affiché)."""
     if not (ISUITE_URL and ISUITE_CLE):
         return print("::warning::i-Suite : ISUITE_URL ou ISUITE_API_KEY absent")
-    types = isuite("GET", "v1/panieres/types")
+    try:
+        types = isuite("GET", "v1/panieres/types")
+    except urllib.error.HTTPError as e:
+        return print(f"::warning::i-Suite : refus HTTP {e.code} sur v1/panieres/types : {e.read()[:300].decode('utf-8', 'replace')}")
+    except Exception as e:
+        return print(f"::warning::i-Suite : {type(e).__name__} {str(e)[:200]}")
     print("::notice::i-Suite : clé acceptée. Panières :", ", ".join(f"{t.get('Id')}={t.get('Libelle')}" for t in types))
     print("::notice::i-Suite : panière des factures d'achat =", isuite_type_achat())
 
