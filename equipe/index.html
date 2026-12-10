@@ -583,8 +583,8 @@ em.up{color:#4f8a2c}em.down{color:var(--bad)}
 .heat-grid .hd2{text-align:right;padding-right:8px;font-size:13.5px;font-weight:600;color:var(--ink-2);white-space:nowrap}
 .heat-grid .hd2.today{color:var(--rouge-f);font-weight:800}
 .hc{display:grid;place-items:center;height:34px;border-radius:9px;font-style:normal;font-size:12.5px;font-weight:800;font-variant-numeric:tabular-nums;cursor:default;
-  background:color-mix(in srgb,#3f6fa8 calc(var(--a,0)*100%),var(--bg));color:color-mix(in srgb,#fff calc(var(--a,0)*100%),var(--ink-2));transition:transform .2s cubic-bezier(.3,1.6,.5,1)}
-.hc:hover{transform:scale(1.12)}
+  background:color-mix(in srgb,#3f6fa8 calc(var(--a,0)*100%),var(--bg));color:color-mix(in srgb,#fff calc(var(--a,0)*100%),var(--ink-2));transition:filter .15s}
+.hc:hover{outline:2.5px solid var(--ink-2);outline-offset:1px;filter:brightness(1.08)}  /* pas d'agrandissement : il faisait apparaître une barre de défilement et la grille sautait */
 .hc.bad{background:var(--rouge-f);color:#fff}
 .hc.peak{box-shadow:0 0 0 2.5px var(--jaune-f)}
 .heat-leg{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:14px;font-size:12.5px;color:var(--ink-2)}
