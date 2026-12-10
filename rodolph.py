@@ -562,7 +562,8 @@ def main():
             if f is None:
                 r = af.main()
                 if r:
-                    note(f"e-mails : {r['mails']} examiné(s), {r['pieces']} pièce(s) lue(s), {r['ecritures']} écriture(s) créée(s)"
+                    note((f"dashboard : {r['depots']} facture(s) déposée(s) lue(s) · " if r.get("depots") else "")
+                         + f"e-mails : {r['mails']} examiné(s), {r['pieces']} pièce(s) lue(s), {r['ecritures']} écriture(s) créée(s)"
                          + (f" dont {r['a_verifier']} à vérifier" if r["a_verifier"] else "") + f", {r['liens']} rattachée(s)"
                          + (" · ⚠ " + " · ".join(r["alertes"][:4]) if r["alertes"] else ""))
             else:
