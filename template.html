@@ -1666,6 +1666,7 @@ async function cptLoad(){
   try{const[pc,ag]=await Promise.all([cptAll(()=>sb.from("compta_pieces").select("id,fichier_path,fournisseur,numero,statut,note,recu_le,expediteur,nom_fichier").gte("recu_le",(+y-1)+"-12-01")),
       sb.from("sync_state").select("*").in("key",["rodolph","agent_factures"])]);CPT.PC={};pc.forEach(p=>CPT.PC[p.id]=p);
     const st=ag.data||[];CPT.AG=st.find(x=>x.key==="rodolph")||st.find(x=>x.key==="agent_factures")||null}catch(e){CPT.PC={};CPT.AG=null}   // Rodolph (sinon ancien agent factures)
+  await cptPendLoad();
   try{const{data,error}=await sb.from("compta_previsionnels").select("*").order("annee").order("id");if(error)throw error;CPT.PV=data}catch(e){CPT.PV=null}   // schema_v40
   CPT.E=E;CPT.B=B;CPT.FF=FF;CPT.BP={};BP.forEach(r=>{(CPT.BP[r.mois]=CPT.BP[r.mois]||{})[r.ligne]=+r.montant});
   CPT.BP0=JSON.parse(JSON.stringify(CPT.BP));   // repères du business plan (fichier), avant scénario
@@ -1789,27 +1790,48 @@ function cptRes(v){
 /* ── Écritures ── */
 function cptEcr(v){
   const k=CPT.mois,f=CPT.filt,q=CPT.q.toLowerCase();
-  const L=CPT.E.filter(e=>e.date.startsWith(k)&&(!f||(f==="nok"?e.statut!=="ok":f==="ca"?String(e.compte).startsWith("7"):f==="nopiece"?!e.facture_id&&!String(e.compte).startsWith("7"):e.source===f))&&(!q||(e.fournisseur+" "+e.libelle+" "+e.commentaire+" "+e.compte).toLowerCase().includes(q)))
+  const L=CPT.E.filter(e=>e.date.startsWith(k)&&(!f||(f==="nok"?e.statut!=="ok":f==="ca"?String(e.compte).startsWith("7"):f==="nopiece"?cptSansPiece(e):e.source===f))&&(!q||(e.fournisseur+" "+e.libelle+" "+e.commentaire+" "+e.compte).toLowerCase().includes(q)))
     .sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id);
   const sum=x=>x.reduce((a,e)=>a+cptVal(e),0);
   const ST={ok:["","OK"],a_verifier:["warn","À vérifier"],provisoire:["prov","Provisoire"]};
   v.innerHTML=`<div class="card"><div class="cpt-head"><h3 style="margin:0">Écritures — ${cptMois(k)}</h3>
-      <div class="controls"><select id="cptF"><option value="">Toutes (${CPT.E.filter(e=>e.date.startsWith(k)).length})</option><option value="nok" ${f==="nok"?"selected":""}>À vérifier / provisoires</option><option value="ca" ${f==="ca"?"selected":""}>Chiffre d'affaires</option><option value="nopiece" ${f==="nopiece"?"selected":""}>Charges sans facture jointe</option><option value="facture" ${f==="facture"?"selected":""}>Factures déposées par l'équipe</option></select>
+      <div class="controls"><select id="cptF"><option value="">Toutes (${CPT.E.filter(e=>e.date.startsWith(k)).length})</option><option value="nok" ${f==="nok"?"selected":""}>À vérifier / provisoires</option><option value="ca" ${f==="ca"?"selected":""}>Chiffre d'affaires</option><option value="nopiece" ${f==="nopiece"?"selected":""}>Charges sans facture jointe (${CPT.E.filter(e=>e.date.startsWith(k)&&cptSansPiece(e)).length})</option><option value="facture" ${f==="facture"?"selected":""}>Factures déposées par l'équipe</option></select>
       <input id="cptQ" placeholder="Rechercher…" value="${esc(CPT.q)}"><button class="btn cpt-pri" id="cptAdd">+ Ajouter une écriture</button></div></div>
     ${cptAgentLine()}
-    <p class="hint">${L.length} ligne${L.length>1?"s":""} · produits ${cptE(sum(L.filter(e=>e.sens==="C")))} · charges ${cptE(-sum(L.filter(e=>e.sens==="D")))}. Cliquez une ligne pour la modifier. Les factures déposées par l'équipe arrivent ici toutes seules.</p>
+    <p class="hint">${L.length} ligne${L.length>1?"s":""} · produits ${cptE(sum(L.filter(e=>e.sens==="C")))} · charges ${cptE(-sum(L.filter(e=>e.sens==="D")))}. Cliquez une ligne pour la modifier. Les factures déposées par l'équipe arrivent ici toutes seules ; 📎+ joint la facture manquante d'une charge.</p>
     <div class="tablewrap"><table class="cpt-tab"><thead><tr><th>Date</th><th>Compte</th><th>Fournisseur / libellé</th><th>HT</th><th>TVA</th><th>TTC</th><th>Statut</th><th></th></tr></thead><tbody>
     ${L.map(e=>`<tr data-id="${e.id}" class="cpt-click"><td>${cptD(e.date)}</td><td title="${esc((CPT.PLAN[e.compte]||{}).libelle||"")}">${esc(e.compte)}<br><small class="muted">${esc(cptG2(e))}</small></td>
       <td class="cpt-wrap"><b>${esc(e.fournisseur)}</b> · ${esc(e.libelle)}${e.commentaire?`<br><small class="muted">${esc(e.commentaire)}</small>`:""}</td>
       <td class="${e.sens==="C"?"cpt-up":""}">${e.sens==="C"?"+":""}${cptE(+e.ht)}</td><td>${cptE(+e.tva)}</td><td>${cptE(cptTTC(e))}</td>
-      <td><span class="cpt-st ${ST[e.statut][0]}">${ST[e.statut][1]}</span></td><td>${e.facture_id?`<button class="btn cpt-pj" data-ff="${e.facture_id}" title="Voir la facture">📎</button>`:e.piece_id&&CPT.PC[e.piece_id]?`<button class="btn cpt-pj" data-pc="${e.piece_id}" title="Voir la facture reçue par e-mail">📎</button>`:""}</td></tr>`).join("")||`<tr><td colspan="8" class="muted" style="text-align:center;padding:20px">Aucune écriture.</td></tr>`}
+      <td><span class="cpt-st ${ST[e.statut][0]}">${ST[e.statut][1]}</span></td><td>${e.facture_id?`<button class="btn cpt-pj" data-ff="${e.facture_id}" title="Voir la facture">📎</button>`:e.piece_id&&CPT.PC[e.piece_id]?`<button class="btn cpt-pj" data-pc="${e.piece_id}" title="Voir la facture reçue par e-mail">📎</button>`:cptAddBtn(e,false)}</td></tr>`).join("")||`<tr><td colspan="8" class="muted" style="text-align:center;padding:20px">Aucune écriture.</td></tr>`}
     </tbody></table></div></div>`;
   $("cptF").onchange=e=>{CPT.filt=e.target.value;cptRender()};
   $("cptQ").oninput=e=>{CPT.q=e.target.value;clearTimeout(cptEcr.t);cptEcr.t=setTimeout(()=>{cptRender();const i=$("cptQ");i.focus();i.setSelectionRange(i.value.length,i.value.length)},350)};
   $("cptAdd").onclick=()=>cptEdit({date:k<cptToday().slice(0,7)?cptEnd(k):cptToday(),sens:"D",taux:.2,statut:"ok"});
-  v.querySelectorAll("tr[data-id]").forEach(tr=>tr.onclick=e=>{if(e.target.closest(".cpt-pj"))return;cptEdit(CPT.E.find(x=>x.id===+tr.dataset.id))});
+  cptAddWire(v);
+  v.querySelectorAll("tr[data-id]").forEach(tr=>tr.onclick=e=>{if(e.target.closest(".cpt-pj,.cpt-add"))return;cptEdit(CPT.E.find(x=>x.id===+tr.dataset.id))});
   v.querySelectorAll(".cpt-pj").forEach(x=>x.onclick=()=>x.dataset.pc?cptPiece(0,CPT.PC[+x.dataset.pc]):cptPiece(+x.dataset.ff));
 }
+/* ── Factures manquantes : déposées depuis le Journal ou le Rapprochement, lues par Rodolph au passage suivant ──
+   fichier rangé dans factures/rodolph/pieces/<cible>/ : cible « e<id> » = écriture à justifier, « libre » = ligne bancaire
+   sans écriture (Rodolph crée l'écriture, le rapprochement se fait ensuite tout seul). Rodolph retire le fichier après lecture. */
+async function cptPendLoad(){CPT.PEND=new Set();try{const{data}=await CPT.sb.storage.from("factures").list("rodolph/pieces",{limit:1000});
+  for(const d of data||[])if(!d.id&&/^e\d+$/.test(d.name))CPT.PEND.add(+d.name.slice(1))}catch(e){}}
+const cptSansPiece=e=>e.sens==="D"&&!String(e.compte).startsWith("7")&&!e.facture_id&&!(e.piece_id&&CPT.PC[e.piece_id]);
+function cptAddBtn(e,lib){if(!e)return`<button class="btn cpt-add" data-addl="1" title="Joindre la facture de cette dépense : Rodolph la lit et crée l'écriture">📎 Ajouter la facture</button>`;
+  if(!cptSansPiece(e))return"";
+  if(CPT.PEND&&CPT.PEND.has(e.id))return`<span class="muted" title="Facture déposée : Rodolph la lit au prochain passage (15 min environ)">⏳ facture en lecture</span>`;
+  return`<button class="btn cpt-add" data-adde="${e.id}" title="Joindre la facture de cette écriture">📎${lib?" Ajouter la facture":"+"}</button>`}
+function cptAddFile(cible){const i=document.createElement("input");i.type="file";i.accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*";
+  i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>15e6)return cptToast("⚠ Fichier trop lourd (15 Mo au plus)");
+    const nom=f.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"_").slice(-80)||"facture.pdf";
+    const stamp=new Date().toISOString().replace(/[-:T]/g,"").slice(0,14);
+    const{error}=await CPT.sb.storage.from("factures").upload(`rodolph/pieces/${cible}/${stamp}-${nom}`,f,{contentType:f.type||"application/pdf"});
+    if(error)return cptFail(error);
+    if(cible.startsWith("e"))CPT.PEND.add(+cible.slice(1));
+    cptToast("Facture déposée : Rodolph la lit et la range au prochain passage (15 min environ)");cptRender()};
+  i.click()}
+function cptAddWire(v){v.querySelectorAll(".cpt-add").forEach(x=>x.onclick=ev=>{ev.stopPropagation();cptAddFile(x.dataset.adde?"e"+x.dataset.adde:"libre")})}
 function cptAgentLine(){const a=CPT.AG;if(!a)return"";const pend=Object.values(CPT.PC).filter(p=>p.statut==="erreur").length;
   return`<div class="cpt-agent ${a.ok?"":"bad"}"><b>Rodolph</b>, agent financier · ${esc((a.message||"").replace(" ‖ "," · "))} <span class="muted">· ${a.synced_at?new Date(a.synced_at).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):""}</span>${pend?` · ⚠ ${pend} pièce${pend>1?"s":""} illisible${pend>1?"s":""}`:""}</div>`}
 async function cptPiece(id,pc){const f=pc||CPT.FF.find(x=>x.id===id);if(!f||!f.fichier_path)return cptToast("Pas de fichier");
@@ -1897,13 +1919,14 @@ function cptBq(v){
       <div class="card kpi"><div class="lab"><span>Solde fin de mois (CIC)</span></div><div class="val">${last?cptE0(+last.solde):"—"}</div><div class="meta"><span>${last?"au "+cptD(last.date):"importez le relevé du mois"}</span></div></div>
       <div class="card kpi"><div class="lab"><span>À classer</span></div><div class="val">${nTodo}</div><div class="meta"><span>${nTodo?"dépenses sans écriture : un clic pour les créer":"✓ tout est rapproché"}</span></div></div></div>
     <div class="card" style="margin-top:14px"><div class="cpt-head"><h3 style="margin:0">Relevé CIC — ${cptMois(k)}</h3><div class="controls"><label class="btn cpt-pri" style="cursor:pointer">⬆ Importer un export CIC (.xlsx)<input type="file" id="cptBqF" accept=".xlsx,.xls" multiple hidden></label></div></div>
-      <p class="hint">Sur cic.fr : Comptes › Télécharger › format Excel, pour le compte courant <b>et</b> pour la carte. Les lignes déjà importées ne sont pas doublées. Chaque dépense est reliée automatiquement à son écriture (même montant TTC, date proche) ; sinon une écriture vous est proposée.</p>
+      <p class="hint">Sur cic.fr : Comptes › Télécharger › format Excel, pour le compte courant <b>et</b> pour la carte. Les lignes déjà importées ne sont pas doublées. Chaque dépense est reliée automatiquement à son écriture (même montant TTC, date proche) ; sinon une écriture vous est proposée. « 📎 Ajouter la facture » joint la facture d'une dépense : Rodolph la lit, la range et l'enverra à l'expert-comptable.</p>
       <div class="tablewrap"><table class="cpt-tab"><thead><tr><th>Date</th><th>Libellé</th><th>Montant</th><th>État</th><th></th></tr></thead><tbody>
       ${L.map(x=>`<tr><td>${cptD(x.b.date)}${x.b.compte==="cb"?" <small class='muted'>CB</small>":""}</td><td class="cpt-wrap">${esc(x.b.libelle)}${x.e?`<br><small class="muted">↔ ${esc(x.e.fournisseur)} · ${esc(x.e.libelle)} · ${cptD(x.e.date)} · ${cptE(cptTTC(x.e))} TTC</small>`:x.lab?`<br><small class="muted">${esc(x.lab)}</small>`:x.rule?`<br><small class="muted">Proposé : ${esc(x.rule.compte)} ${esc((CPT.PLAN[x.rule.compte]||{}).libelle||"")} · ${esc(x.rule.fournisseur)}</small>`:""}</td>
         <td class="${+x.b.montant>0?"cpt-up":""}">${cptE(+x.b.montant)}</td><td><span class="cpt-st ${S[x.st][0]}">${S[x.st][1]}</span></td>
-        <td style="white-space:nowrap">${x.st==="todo"?`<button class="btn cpt-pri" data-mk="${esc(x.b.cle)}">Créer l'écriture</button> <button class="btn" data-ig="${esc(x.b.cle)}" title="Ne pas comptabiliser (virement interne, remboursement…)">Ignorer</button>`:x.st==="ign"?`<button class="btn" data-ug="${esc(x.b.cle)}">Rétablir</button>`:""}</td></tr>`).join("")||`<tr><td colspan="5" class="muted" style="text-align:center;padding:20px">Aucune ligne pour ce mois : importez l'export CIC.</td></tr>`}
+        <td style="white-space:nowrap">${(x.st==="ok"||x.st==="match")&&+x.b.montant<0?cptAddBtn(x.e,true):x.st==="todo"?cptAddBtn(null,true)+` <button class="btn cpt-pri" data-mk="${esc(x.b.cle)}">Créer l'écriture</button> <button class="btn" data-ig="${esc(x.b.cle)}" title="Ne pas comptabiliser (virement interne, remboursement…)">Ignorer</button>`:x.st==="ign"?`<button class="btn" data-ug="${esc(x.b.cle)}">Rétablir</button>`:""}</td></tr>`).join("")||`<tr><td colspan="5" class="muted" style="text-align:center;padding:20px">Aucune ligne pour ce mois : importez l'export CIC.</td></tr>`}
       </tbody></table></div></div>`;
   $("cptBqF").onchange=e=>cptImportBank([...e.target.files]);
+  cptAddWire(v);
   v.querySelectorAll("[data-mk]").forEach(btn=>btn.onclick=()=>{const x=all.find(y=>y.b.cle===btn.dataset.mk),r=x.rule||{},t=-x.b.montant,rt=r.taux??.2;
     const isPay=/SALAIRE|URSSAF|ALPRO/i.test(x.b.libelle),dt=isPay&&+x.b.date.slice(8)<=25?cptEnd(new Date(Date.UTC(+x.b.date.slice(0,4),+x.b.date.slice(5,7)-2,1)).toISOString().slice(0,7)):x.b.date;
     cptEdit({date:dt,sens:"D",compte:r.compte||"",fournisseur:r.fournisseur||"",libelle:r.libelle||"",taux:rt,ht:cptRnd(t/(1+rt)),tva:cptRnd(t-t/(1+rt)),statut:rt>0&&!/FACT SGT/.test(x.b.libelle)?"a_verifier":"ok",
