@@ -72,42 +72,6 @@ def upload(path, data, ctype):
     urllib.request.urlopen(req, timeout=120).read()
 
 
-DEPOT, DEPOT_FAIT = "compta/depot", "compta/depot_traite"
-
-
-def _storage(method, path, body=None, raw=False):
-    req = urllib.request.Request(f"{SB_URL}/storage/v1/{path}", method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"apikey": SB_KEY, "Authorization": f"Bearer {SB_KEY}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        data = r.read()
-    return data if raw else (json.loads(data) if data else None)
-
-
-def depots_en_attente():
-    try:
-        files = _storage("POST", "object/list/factures", {"prefix": DEPOT, "limit": 100, "sortBy": {"column": "created_at", "order": "asc"}}) or []
-    except urllib.error.HTTPError:
-        return []
-    return [f for f in files if f.get("name") and f.get("id")]
-
-
-def stockage_get(path):
-    return _storage("GET", "object/factures/" + urllib.parse.quote(path), raw=True)
-
-
-def stockage_move(src, dst):
-    _storage("POST", "object/move", {"bucketId": "factures", "sourceKey": src, "destinationKey": dst})
-
-
-def depot_nom(name):
-    """Nom déposé par le dashboard : « horodatage__indice__fichier.pdf ». L'indice (ligne du relevé payée) aide la lecture."""
-    parts = name.split("__", 2)
-    if len(parts) == 3:
-        indice = parts[1].replace("_", " ").strip()
-        return parts[2], (f"payée sur le relevé : {indice}" if indice else "facture ajoutée à la main")
-    return name, "facture ajoutée à la main"
-
-
 def state(ok, msg):
     sb("sync_state?on_conflict=key", [{"key": "agent_factures", "ok": ok, "message": msg[:500],
                                        "synced_at": dt.datetime.now(dt.timezone.utc).isoformat()}],
@@ -243,8 +207,7 @@ def main():
         state(False, "Lecture des e-mails non autorisée par Microsoft (droit Mail.Read à accorder à l'application "
                      f"« Palomano Cockpit ») : {err}")
         print("Agent factures : pas d'accès aux e-mails —", err)
-        if not depots_en_attente():
-            return
+        return
 
     import anthropic
     client = anthropic.Anthropic()
@@ -264,7 +227,7 @@ def main():
     system = consignes("\n".join(f"{p['compte']} — {p['libelle']}" for p in plan), histo_txt)
 
     since = DEPUIS + "T00:00:00Z"
-    C = dict(mail=0, piece=0, ecr=0, lien=0, verif=0, depot=0)
+    C = dict(mail=0, piece=0, ecr=0, lien=0, verif=0)
     alertes = []
 
     def meme_personne(a, b):   # « Yannika » et « Yannika Dupont » : même salarié
@@ -302,18 +265,17 @@ def main():
             C["ecr"] += 1
             C["verif"] += st != "ok"
 
-    def traiter(m, exp, sujet, nom, data, ctype, fichier=True, source="mail"):
+    def traiter(m, exp, sujet, nom, data, ctype, fichier=True):
         emp = hashlib.sha256(data).hexdigest()
         if emp in connus:
             return False
         connus.add(emp)
         recu = m["receivedDateTime"]
-        base = {"empreinte": emp, "source": source, "message_id": m["id"], "expediteur": exp, "sujet": sujet[:300],
+        base = {"empreinte": emp, "source": "mail", "message_id": m["id"], "expediteur": exp, "sujet": sujet[:300],
                 "recu_le": recu, "nom_fichier": (nom or "corps de l'e-mail")[:200]}
-        contexte = (f"Pièce déposée sur le dashboard le {recu[:10]} — {sujet}" if source == "depot" else
-                    f"E-mail reçu le {recu[:10]} de {exp} — objet : « {sujet} »")
         try:
-            x = lire_piece(client, system, data, ctype, contexte + (f" — fichier : {nom}" if fichier else ""))
+            x = lire_piece(client, system, data, ctype, f"E-mail reçu le {recu[:10]} de {exp} — objet : « {sujet} »"
+                                                       + (f" — fichier : {nom}" if fichier else ""))
         except Exception as e:
             sb("compta_pieces", {**base, "statut": "erreur", "note": str(e)[:300]}, "POST")
             alertes.append(f"{nom or sujet[:40]} : lecture impossible")
@@ -387,8 +349,7 @@ def main():
         lignes = x["lignes"] or [{"taux": 0, "ht": x["total_ht"], "tva": x["total_tva"]}]
         rows = [{"date": d0.isoformat(), "compte": compte, "fournisseur": four, "libelle": x["libelle"][:120] or "Facture",
                  "taux": l["taux"], "sens": "D", "ht": round(l["ht"], 2), "tva": round(l["tva"], 2),
-                 "commentaire": (f"Facture {num} - " if num else "") + (f"déposée sur le dashboard le {recu[8:10]}/{recu[5:7]} (Rodolph)" if source == "depot"
-                                                                   else f"reçue par e-mail le {recu[8:10]}/{recu[5:7]} de {exp} (Rodolph)")
+                 "commentaire": (f"Facture {num} - " if num else "") + f"reçue par e-mail le {recu[8:10]}/{recu[5:7]} de {exp} (Rodolph)"
                                 + (" - déjà payée" if x["deja_payee"] else "") + (f" - {x['remarque'][:150]}" if x.get("remarque") else ""),
                  "statut": statut, "source": "facture", "piece_id": piece["id"]} for l in lignes if l["ht"] or l["tva"]]
         if rows:
@@ -396,25 +357,6 @@ def main():
             C["ecr"] += len(rows)
             C["verif"] += statut != "ok"
         return True
-
-    # Factures déposées à la main sur le dashboard (Comptabilité › Rapprochement bancaire, bouton « Ajouter la facture »)
-    for f in depots_en_attente():
-        src = f"{DEPOT}/{f['name']}"
-        try:
-            data = stockage_get(src)
-            ctype = (f.get("metadata") or {}).get("mimetype") or "application/pdf"
-            nom, sujet = depot_nom(f["name"])
-            now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-            if traiter({"id": "depot:" + f["name"], "receivedDateTime": now}, "dépôt dashboard", sujet, nom, data,
-                       ctype if ctype in EXT_OK else "application/pdf", source="depot") is False:
-                alertes.append(f"{nom} : déjà reçue")
-            stockage_move(src, f"{DEPOT_FAIT}/{f['name']}")
-        except Exception as e:          # un dépôt illisible ne bloque ni les autres ni les e-mails
-            alertes.append(f"dépôt {f['name'][:40]} : {str(e)[:80]}")
-        C["depot"] += 1
-    if not tok:
-        state(True, f"{C['depot']} facture(s) déposée(s) lue(s) ; e-mails non lus (Microsoft)")
-        return
 
     for pj_mode in (True, False):
         url = ("/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime asc"
@@ -454,9 +396,7 @@ def main():
     msg = (f"{n_mail} e-mail{'s' * (n_mail > 1)} examiné{'s' * (n_mail > 1)}, {n_piece} pièce{'s' * (n_piece > 1)} lue{'s' * (n_piece > 1)} : "
            f"{n_ecr} écriture{'s' * (n_ecr > 1)} créée{'s' * (n_ecr > 1)}" + (f" dont {n_verif} à vérifier" if n_verif else "")
            + f", {n_lien} rattachée{'s' * (n_lien > 1)} au grand livre" + (" · ⚠ " + " · ".join(alertes[:4]) if alertes else ""))
-    if C["depot"]:
-        msg = f"{C['depot']} facture(s) déposée(s) sur le dashboard · " + msg
-    state(True, msg if n_mail or C["depot"] else "Aucun nouvel e-mail de facture")
+    state(True, msg if n_mail else "Aucun nouvel e-mail de facture")
     print("Agent factures :", msg)
     return {"mails": n_mail, "pieces": n_piece, "ecritures": n_ecr, "liens": n_lien, "a_verifier": n_verif, "alertes": alertes}
 
