@@ -1667,8 +1667,9 @@ async function cptLoad(){
     cptAll(()=>sb.from("factures_fournisseurs").select("id,fournisseur,numero,date_facture,periode,montant_ht,montant_ttc,statut,fichier_path,paye_le,categorie"))]);
   CPT.PLAN={};plan.forEach(p=>CPT.PLAN[p.compte]=p);
   try{const[pc,ag]=await Promise.all([cptAll(()=>sb.from("compta_pieces").select("id,fichier_path,fournisseur,numero,statut,note,recu_le,expediteur,nom_fichier").gte("recu_le",(+y-1)+"-12-01")),
-      sb.from("sync_state").select("*").in("key",["rodolph","agent_factures"])]);CPT.PC={};pc.forEach(p=>CPT.PC[p.id]=p);
-    const st=ag.data||[];CPT.AG=st.find(x=>x.key==="rodolph")||st.find(x=>x.key==="agent_factures")||null}catch(e){CPT.PC={};CPT.AG=null}   // Rodolph (sinon ancien agent factures)
+      sb.from("sync_state").select("*").in("key",["rodolph","agent_factures","envoi_expert","envoi_expert_attente"])]);CPT.PC={};pc.forEach(p=>CPT.PC[p.id]=p);
+    const st=ag.data||[];CPT.AG=st.find(x=>x.key==="rodolph")||st.find(x=>x.key==="agent_factures")||null;
+    CPT.EXE=st.find(x=>x.key==="envoi_expert")||null;try{CPT.EXA=JSON.parse((st.find(x=>x.key==="envoi_expert_attente")||{}).message||"null")}catch(e){CPT.EXA=null}}catch(e){CPT.PC={};CPT.AG=null}   // Rodolph (sinon ancien agent factures)
   await cptPendLoad();
   try{const{data,error}=await sb.from("compta_previsionnels").select("*").order("annee").order("id");if(error)throw error;CPT.PV=data}catch(e){CPT.PV=null}   // schema_v40
   CPT.E=E;CPT.B=B;CPT.FF=FF;CPT.BP={};BP.forEach(r=>{(CPT.BP[r.mois]=CPT.BP[r.mois]||{})[r.ligne]=+r.montant});
@@ -1731,9 +1732,9 @@ function cptRender(){
   const[t,d]=CPT_VIEWS[CPT.tab];
   if(TAB==="compta")$("pageTitle").textContent="Comptabilité — "+t;
   b.innerHTML=`<div class="cpt-bar"><div><div class="cpt-eyebrow">Exercice ${CPT.yr} · ${cptMois(CPT.mois)}</div><h2 class="cpt-title">${t}</h2><p class="cpt-desc">${d}</p></div>
-    <span style="flex:1"></span><button class="btn" id="cptMissB" title="Liste des factures qui manquent pour le mois affiché">Factures à chercher (${cptMissList(CPT.mois).length})</button> <button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div>${cptDropZone()}<div id="cptView"></div>`;
+    <span style="flex:1"></span><button class="btn" id="cptMissB" title="Liste des factures qui manquent pour le mois affiché">Factures à chercher (${cptMissList(CPT.mois).length})</button> <button class="btn" id="cptExpB" title="Envoyer au cabinet les factures jamais transmises">Transmettre au cabinet${CPT.EXA?` (${CPT.EXA.n})`:""}</button> <button class="btn" id="cptReload" title="Recharger les données">Actualiser</button></div>${cptDropZone()}<div id="cptView"></div>`;
   $("cptReload").onclick=async()=>{CPT.loaded=false;await cptOpen()};
-  cptDropWire();$("cptMissB").onclick=cptMissOpen;
+  cptDropWire();$("cptMissB").onclick=cptMissOpen;$("cptExpB").onclick=cptExpOpen;
   ({res:cptRes,bal:cptBal,ecr:cptEcr,bq:cptBq,tr:cptTr,exp:cptExp,prev:cptPrev})[CPT.tab]($("cptView"));
   if(TAB==="compta")paintBar();
 }
@@ -1870,6 +1871,27 @@ function cptMissOpen(){const d=$("cptMiss"),k=CPT.mois,L=cptMissList(k),tot=L.re
   $("cptMissX").onclick=()=>d.close();
   d.onclick=ev=>{if(ev.target===d)d.close()};
   d.querySelectorAll("[data-mc]").forEach(b=>b.onclick=()=>{d.close();cptAddFile(b.dataset.mc)});
+  d.showModal()}
+/* Bouton « Transmettre au cabinet » : un clic dépose une petite demande (factures/rodolph/transmission/) ; le Mac mini
+   la voit dans les 5 minutes et dépose dans i-Dépôt tout ce qui est prêt et n'a JAMAIS été transmis (carnet des envois :
+   une facture déjà transmise ne repart jamais). Le nombre vient de envoi_expert.py --compter (toutes les 15 min). */
+async function cptExpOpen(){const d=$("cptMiss"),A=CPT.EXA,E=CPT.EXE;let enCours=false;
+  try{const{data}=await CPT.sb.storage.from("factures").list("rodolph/transmission",{limit:20});enCours=(data||[]).some(x=>x.id)}catch(e){}
+  const quand=E&&E.synced_at?new Date(E.synced_at).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"";
+  d.innerHTML=`<div class="cpt-miss-in"><div class="cpt-miss-top"><div><h3>Transmettre les factures au cabinet</h3>
+    <p class="hint" style="margin:0 0 12px">${A?(A.n?`<b>${A.n} facture${A.n>1?"s":""} prête${A.n>1?"s":""}</b>, jamais transmise${A.n>1?"s":""} (${cptE(A.ttc)} TTC).`:"Aucune nouvelle facture à transmettre pour l'instant."):"Nombre pas encore calculé (15 min environ après la mise en ligne)."}
+    Les factures déjà transmises ne repartent jamais : seul ce qui n'a jamais été envoyé part.
+    ${A&&A.retenues?`<br>${A.retenues} facture${A.retenues>1?"s":""} à vérifier dans le Journal : elle${A.retenues>1?"s":""} partir${A.retenues>1?"ont":"a"} une fois validée${A.retenues>1?"s":""}.`:""}
+    <br>Le dépôt est fait par le Mac mini dans i-Dépôt (panière « Fact. Achat ») ; il doit rester allumé.</p>
+    ${E?`<p class="hint" style="margin:0 0 12px">Dernier envoi${quand?" ("+quand+")":""} : ${esc(E.message||"")}</p>`:""}</div>
+    <button class="btn" id="cptExpX">Fermer</button></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">${enCours||(A&&A.demande)?`<span class="muted">⏳ Demande en cours : le Mac mini dépose les factures d'ici quelques minutes.</span>`
+      :`<button class="btn" id="cptExpGo"${A&&!A.n?" disabled":""}>Transmettre maintenant</button>`}</div></div>`;
+  $("cptExpX").onclick=()=>d.close();d.onclick=ev=>{if(ev.target===d)d.close()};
+  const g=$("cptExpGo");if(g)g.onclick=async()=>{g.disabled=true;try{
+    const stamp=new Date().toISOString().replace(/[^0-9]/g,"").slice(0,14);
+    const{error}=await CPT.sb.storage.from("factures").upload(`rodolph/transmission/${stamp}.json`,new Blob([JSON.stringify({le:new Date().toISOString()})],{type:"application/json"}),{contentType:"application/json"});
+    if(error)throw error;d.close();cptToast("Demande envoyée : le Mac mini dépose les factures d'ici 5 minutes")}catch(e){g.disabled=false;cptFail(e)}};
   d.showModal()}
 const cptSansPiece=e=>e.sens==="D"&&!String(e.compte).startsWith("7")&&!e.facture_id&&!(e.piece_id&&CPT.PC[e.piece_id]);
 function cptAddBtn(e,lib){if(!e)return`<button class="btn cpt-add" data-addl="1" title="Joindre la facture de cette dépense : Rodolph la lit et crée l'écriture">📎 Ajouter la facture</button>`;
