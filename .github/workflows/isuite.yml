@@ -1,6 +1,6 @@
 name: i-Suite (cabinet) - vérification et envoi des factures
 
-# Manuel : vérifier la clé API i-Suite (rien n'est déposé), ou refaire l'envoi d'un mois.
+# Manuel : vérifier la clé API i-Suite (rien n'est déposé), ou refaire l'envoi d'un mois (test au push sur la branche).
 # Le dépôt est public : seules les lignes « ::notice:: » / « ::warning:: » s'affichent dans le journal.
 on:
   workflow_dispatch:
