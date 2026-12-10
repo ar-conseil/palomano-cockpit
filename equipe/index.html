@@ -898,7 +898,7 @@ const fTime=t=>t?t.slice(0,5).replace(":","h"):"";
 const fStamp=ts=>new Date(ts).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 const fNum=(v,d=0)=>v==null||!isFinite(v)?"—":Number(v).toLocaleString("fr-FR",{maximumFractionDigits:d,minimumFractionDigits:d});
 const fQty=v=>fNum(v,Number.isInteger(+v)?0:1);
-const fEur=v=>v==null||v===""?"—":Number(v).toLocaleString("fr-FR",{style:"currency",currency:"EUR",maximumFractionDigits:0});
+const fEur=v=>v==null||v===""?"—":Number(v).toLocaleString("fr-FR",{style:"currency",currency:"EUR",minimumFractionDigits:2,maximumFractionDigits:2});  // montants comptables : toujours au centime près
 const toMin=t=>{const[h,m]=t.split(":").map(Number);return h*60+m};
 const toTime=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
 const capital=s=>s.charAt(0).toUpperCase()+s.slice(1);
