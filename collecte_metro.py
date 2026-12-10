@@ -75,11 +75,11 @@ def diagnostic(page):
     import re
     try:
         bouts = [page.url.split("?")[0], page.title()]
-        for sel in ("h1", "h2", "[role=alert]", ".error", ".alert", "label"):
-            bouts += [t.strip() for t in page.locator(sel).all_inner_texts() if t.strip()][:4]
+        bouts.append(page.locator("body").inner_text()[:900].replace("\n", " / "))
+        bouts.append("boutons : " + ", ".join(t.strip() for t in page.locator("button").all_inner_texts() if t.strip())[:300])
         txt = " | ".join(bouts)
         txt = re.sub(r"\S+@\S+", "[adresse]", txt)
-        return re.sub(r"\d", "#", txt)[:600]
+        return re.sub(r"\d", "#", txt)[:1500]
     except Exception as e:
         return f"illisible ({e.__class__.__name__})"
 
