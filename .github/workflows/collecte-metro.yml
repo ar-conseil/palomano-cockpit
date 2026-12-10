@@ -1,0 +1,39 @@
+name: Collecte des factures Metro
+
+on:
+  schedule:
+    - cron: "30 6 * * *"          # une fois par jour, 7 h 30 à Lille (hiver)
+  workflow_dispatch:
+    inputs:
+      mois:
+        description: "Mois à collecter (AAAA-MM). Vide = mois précédent et mois en cours."
+        required: false
+  push:
+    branches: [claude/project-thread-xy29y6]
+    paths: [collecte_metro.py, portails/metro.py, .github/workflows/collecte-metro.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collecte-metro
+  cancel-in-progress: false
+
+jobs:
+  metro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Navigateur
+        run: pip install "playwright==1.*" && python -m playwright install --with-deps chromium
+      - name: Collecter les factures Metro et les déposer pour Rodolph
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          METRO_IDENTIFIANT: ${{ secrets.METRO_IDENTIFIANT }}
+          METRO_MOT_DE_PASSE: ${{ secrets.METRO_MOT_DE_PASSE }}
+        run: python collecte_metro.py ${{ github.event_name == 'push' && '--mois 2026-11' || (github.event.inputs.mois && format('--mois {0}', github.event.inputs.mois)) || '' }}
