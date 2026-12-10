@@ -42,6 +42,9 @@ import fetch_sharepoint as ms
 
 DIRECTION = "lille@palomano.com"
 DEPOT = os.environ.get("EXPERT_DEPOT_EMAIL", "").strip()
+# Dépôt direct dans i-Dépôt (panière « Fact. Achat ») par l'API i-Suite du cabinet : prioritaire sur l'e-mail quand la clé existe.
+ISUITE_URL = os.environ.get("ISUITE_URL", "").strip().rstrip("/")         # ex. https://<serveur i-Suite>/<CNX> (variable GitHub)
+ISUITE_CLE = os.environ.get("ISUITE_API_KEY", "").strip()                 # clé API du dossier (secret GitHub)
 ACTIF = os.environ.get("EXPERT_ENVOI", "").strip().lower() == "oui"
 DEPUIS = os.environ.get("EXPERT_DEPUIS", "2026-11")          # premier mois concerné (octobre déjà traité par le cabinet pour la TVA)
 JOUR = 10
@@ -144,6 +147,40 @@ def equipe(jusqu_a, carnet, pieces, a_envoyer):
                           "mois": m, "en_retard": m < jusqu_a, "_data": data})
 
 
+# ───────────── Dépôt par l'API i-Suite (i-Dépôt) ─────────────
+def isuite(method, path, data=None, ctype=None):
+    req = urllib.request.Request(f"{ISUITE_URL}/api/{path}", method=method, data=data,
+                                 headers={"X-API-KEY": ISUITE_CLE, "Accept": "application/json", **({"Content-Type": ctype} if ctype else {})})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        b = r.read()
+    return json.loads(b) if b[:1] in (b"{", b"[") else b
+
+
+def isuite_type_achat():
+    """Identifiant de la panière des factures d'achat (« Fact. Achat »), lu dans i-Suite."""
+    for t in isuite("GET", "v1/panieres/types"):
+        if "achat" in unicodedata.normalize("NFKD", t.get("Libelle") or "").lower():
+            return t["Id"]
+    raise RuntimeError("panière des factures d'achat introuvable dans i-Suite")
+
+
+def isuite_deposer(type_id, nom, data, ctype, commentaire):
+    limite = "----rodolph" + hashlib.sha1(data[:4096] + nom.encode()).hexdigest()[:16]
+    corps = (f"--{limite}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{nom}\"\r\nContent-Type: {ctype}\r\n\r\n").encode() \
+        + data + f"\r\n--{limite}--\r\n".encode()
+    q = urllib.parse.urlencode({"type": type_id, "commentaire": commentaire[:200]})
+    return isuite("POST", f"v1/panieres/documents?{q}", corps, f"multipart/form-data; boundary={limite}")
+
+
+def isuite_test():
+    """Vérifie la clé sans rien déposer : types de panière et nombre de documents (rien de comptable n'est affiché)."""
+    if not (ISUITE_URL and ISUITE_CLE):
+        return print("::warning::i-Suite : ISUITE_URL ou ISUITE_API_KEY absent")
+    types = isuite("GET", "v1/panieres/types")
+    print("::notice::i-Suite : clé acceptée. Panières :", ", ".join(f"{t.get('Id')}={t.get('Libelle')}" for t in types))
+    print("::notice::i-Suite : panière des factures d'achat =", isuite_type_achat())
+
+
 # ───────────── Envoi ─────────────
 def jeton():
     ms.SCOPE = "https://graph.microsoft.com/Mail.Send offline_access"
@@ -211,23 +248,35 @@ def main():
     ap.add_argument("--mois")
     ap.add_argument("--apercu", action="store_true")
     ap.add_argument("--forcer", action="store_true")
+    ap.add_argument("--test-isuite", action="store_true", help="vérifie la clé API i-Suite sans rien déposer")
+    ap.add_argument("--annuler-envois-du", metavar="AAAA-MM-JJ", help="oublie les envois de ce jour (envoi refusé) pour les refaire")
     a = ap.parse_args()
+    if a.test_isuite:
+        return isuite_test()
     if not af.SB_URL or not af.SB_KEY:
         return print("Envoi expert-comptable : secrets Supabase absents, ignoré")
     today = paris_today()
     mois = a.mois or mois_prec(today)
     carnet = lire_carnet()
+    if a.annuler_envois_du:
+        avant = len(carnet["envoyees"])
+        carnet["envoyees"] = {k: v for k, v in carnet["envoyees"].items() if not v.get("le", "").startswith(a.annuler_envois_du)}
+        carnet["mois_faits"] = [m for m in carnet["mois_faits"] if m != mois]
+        ecrire_carnet(carnet)
+        print(f"::notice::Envoi expert-comptable : {avant - len(carnet['envoyees'])} envoi(s) du {a.annuler_envois_du} oublié(s), {mois} à refaire")
     actif = ACTIF and not a.apercu
     # un aperçu déjà envoyé n'empêche pas le vrai envoi une fois activé
     deja = mois in (carnet["mois_faits"] if actif else carnet.get("apercus", []))
     if not a.forcer and (today.day < JOUR or deja):
         return print(f"Envoi expert-comptable : rien à faire ({'déjà fait pour ' + mois if deja else 'avant le ' + str(JOUR)})")
-    if actif and "@" not in DEPOT:
+    par_api = bool(ISUITE_URL and ISUITE_CLE)
+    if actif and not par_api and "@" not in DEPOT:
         etat(False, "Envoi à l'expert-comptable activé mais adresse de dépôt absente (secret EXPERT_DEPOT_EMAIL)")
         return print("Envoi expert-comptable : adresse de dépôt absente, rien envoyé")
     a_envoyer, retenues = selection(mois, carnet)
     tok = jeton()
     envoyees, echecs = [], []
+    type_achat = isuite_type_achat() if actif and par_api else None
     if actif:
         for p in a_envoyer:
             try:
@@ -236,7 +285,10 @@ def main():
                     raise RuntimeError("fichier trop lourd pour un e-mail")
                 nom = p.get("nom_fichier") or p["fichier_path"].rsplit("/", 1)[-1]
                 sujet = f"Facture {p['fournisseur']} {p['numero'] or ''} {p.get('date_piece') or ''}".strip()
-                send(tok, DEPOT, sujet, f"<p>{html.escape(sujet)}</p>", (nom, data, ctype_de(p["fichier_path"])))
+                if par_api:
+                    isuite_deposer(type_achat, nom, data, ctype_de(p["fichier_path"]), sujet)
+                else:
+                    send(tok, DEPOT, sujet, f"<p>{html.escape(sujet)}</p>", (nom, data, ctype_de(p["fichier_path"])))
                 carnet["envoyees"][p["empreinte"]] = {"id": p["id"], "mois": p["mois"], "le": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                                                       **({"equipe": p["equipe"]} if p.get("equipe") else {})}
                 ecrire_carnet(carnet)          # après chaque envoi : jamais deux fois la même pièce, même si la suite échoue

@@ -1,0 +1,56 @@
+name: i-Suite (cabinet) - vérification et envoi des factures
+
+# Manuel : vérifier la clé API i-Suite (rien n'est déposé), ou refaire l'envoi d'un mois.
+# Le dépôt est public : seules les lignes « ::notice:: » / « ::warning:: » s'affichent dans le journal.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "test = vérifier la clé ; renvoyer = refaire l'envoi du mois (après un envoi refusé)"
+        required: true
+        default: test
+        type: choice
+        options: [test, renvoyer]
+      mois:
+        description: "Mois à renvoyer (AAAA-MM)"
+        required: false
+      annuler_du:
+        description: "Jour de l'envoi refusé à oublier (AAAA-MM-JJ), pour « renvoyer »"
+        required: false
+  push:
+    branches: [claude/project-thread-xy29y6]
+    paths: [.github/workflows/isuite.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  isuite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
+      MS_TOKEN_DIR: .ms_token
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      EXPERT_DEPOT_EMAIL: ${{ secrets.EXPERT_DEPOT_EMAIL }}
+      EXPERT_ENVOI: ${{ vars.EXPERT_ENVOI }}
+      ISUITE_URL: ${{ vars.ISUITE_URL }}
+      ISUITE_API_KEY: ${{ secrets.ISUITE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openpyxl==3.1.5 cryptography==44.0.2 anthropic
+      - name: Vérifier la clé (rien n'est déposé)
+        if: github.event_name == 'push' || inputs.action == 'test'
+        run: python envoi_expert.py --test-isuite 2>&1 | { grep '^::' || true; }
+      - name: Refaire l'envoi du mois
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'renvoyer'
+        run: |
+          python envoi_expert.py --mois "${{ inputs.mois }}" --annuler-envois-du "${{ inputs.annuler_du }}" --forcer 2>&1 | { grep '^::' || true; }

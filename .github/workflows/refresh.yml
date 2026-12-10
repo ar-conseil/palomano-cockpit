@@ -156,6 +156,8 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           EXPERT_DEPOT_EMAIL: ${{ secrets.EXPERT_DEPOT_EMAIL }}
           EXPERT_ENVOI: ${{ vars.EXPERT_ENVOI }}
+          ISUITE_URL: ${{ vars.ISUITE_URL }}
+          ISUITE_API_KEY: ${{ secrets.ISUITE_API_KEY }}
         run: python envoi_expert.py | { grep '^::' || true; } || echo "::warning::Envoi à l'expert-comptable en échec"
 
       - name: Conserver la session Microsoft
